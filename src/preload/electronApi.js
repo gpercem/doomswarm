@@ -5,6 +5,7 @@ export const electronApi = {
   startLogin: (platform) => ipcRenderer.invoke('start-login', platform),
   confirmLogin: (platform) => ipcRenderer.invoke('confirm-login', platform),
   addView: (platform) => ipcRenderer.invoke('add-view', platform),
+  setViewsHidden: (hidden) => ipcRenderer.invoke('set-views-hidden', hidden),
   grabVideoData: () => ipcRenderer.invoke('grab-video-data'),
   copyText: (text) => clipboard.writeText(text),
   runWiroText: (prompt, options) => ipcRenderer.invoke('wiro-run-text', prompt, options),

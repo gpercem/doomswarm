@@ -1,10 +1,12 @@
 import { useMemo } from 'react'
 import { PLATFORM_ORDER } from '../state/appState.js'
+import Button from './ui/Button.jsx'
 import PlatformControls from './PlatformControls.jsx'
 
 export default function Toolbar({ appState, busyAction, runAction }) {
   const activePlatform = appState.activeLoginPlatform
   const activePlatformLabel = activePlatform ? appState.platforms[activePlatform]?.label : null
+  const viewsHidden = Boolean(appState.viewsHidden)
   const statusText = useMemo(() => {
     if (activePlatformLabel) {
       return `Logging in to ${activePlatformLabel}`
@@ -35,6 +37,14 @@ export default function Toolbar({ appState, busyAction, runAction }) {
             runAction={runAction}
           />
         ))}
+        <Button
+          variant={viewsHidden ? 'success' : 'outline'}
+          size="sm"
+          disabled={busyAction !== null}
+          onClick={() => runAction('views:toggle-hidden', () => window.electronAPI.setViewsHidden(!viewsHidden))}
+        >
+          {viewsHidden ? 'Show views' : 'Hide views'}
+        </Button>
       </div>
     </header>
   )

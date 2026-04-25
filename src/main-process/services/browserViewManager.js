@@ -12,6 +12,7 @@ export class BrowserViewManager {
     this.loginView = null
     this.screenViews = []
     this.nextScreenId = 1
+    this.viewsHidden = false
   }
 
   getAppState() {
@@ -19,6 +20,7 @@ export class BrowserViewManager {
 
     return {
       activeLoginPlatform: this.activeLoginPlatform,
+      viewsHidden: this.viewsHidden,
       platforms: Object.fromEntries(
         PLATFORM_ORDER.map((platformKey) => {
           const platform = PLATFORMS[platformKey]
@@ -219,6 +221,23 @@ export class BrowserViewManager {
     return result
   }
 
+  setViewsHidden(hidden) {
+    this.viewsHidden = Boolean(hidden)
+    this.tileViews()
+    this.broadcastState()
+
+    return this.getAppState()
+  }
+
+  hideBoundsFor(visibleBounds) {
+    return {
+      x: -100000,
+      y: -100000,
+      width: Math.max(1, visibleBounds.width),
+      height: Math.max(1, visibleBounds.height)
+    }
+  }
+
   tileViews() {
     const mainWindow = this.getMainWindow()
 
@@ -229,8 +248,9 @@ export class BrowserViewManager {
     const [windowWidth, windowHeight] = mainWindow.getContentSize()
 
     if (this.loginView && !this.loginView.webContents.isDestroyed()) {
-      this.loginView.setBounds(getLoginViewBounds(windowWidth, windowHeight))
-      this.loginView.setAutoResize({ width: true, height: true })
+      const loginBounds = getLoginViewBounds(windowWidth, windowHeight)
+      this.loginView.setBounds(this.viewsHidden ? this.hideBoundsFor(loginBounds) : loginBounds)
+      this.loginView.setAutoResize({ width: !this.viewsHidden, height: !this.viewsHidden })
       return
     }
 
@@ -246,7 +266,8 @@ export class BrowserViewManager {
       }
 
       this.screenViews[index].dataBounds = layoutItems[index].dataBounds
-      view.setBounds(layoutItems[index].viewBounds)
+      const visibleBounds = layoutItems[index].viewBounds
+      view.setBounds(this.viewsHidden ? this.hideBoundsFor(visibleBounds) : visibleBounds)
       view.setAutoResize({ width: false, height: false })
     })
 
