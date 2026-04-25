@@ -26,3 +26,4 @@ export const MAIN_WINDOW_OPTIONS = {
 }
 
 export const AUTO_SCROLL_INTERVAL_MS = 10_000
+export const WARMUP_VISIBLE_MS = 2_500

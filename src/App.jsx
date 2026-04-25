@@ -1,19 +1,29 @@
-import EmptyState from './renderer/components/EmptyState.jsx'
-import ScreenDataPanels from './renderer/components/ScreenDataPanels.jsx'
+import { useState } from 'react'
+import Bedroom from './renderer/components/Bedroom.jsx'
+import Library from './renderer/components/Library.jsx'
 import Toolbar from './renderer/components/Toolbar.jsx'
 import { useAppState } from './renderer/hooks/useAppState.js'
 
 export default function App() {
   const { appState, busyAction, runAction } = useAppState()
+  const [activeTab, setActiveTab] = useState('bedroom')
 
   return (
     <main className="app-shell">
-      <Toolbar appState={appState} busyAction={busyAction} runAction={runAction} />
-      {appState.totalScreens > 0 ? (
-        <ScreenDataPanels screens={appState.screens} />
-      ) : (
-        <EmptyState platforms={appState.platforms} runAction={runAction} busyAction={busyAction} />
-      )}
+      <Toolbar
+        appState={appState}
+        busyAction={busyAction}
+        runAction={runAction}
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+      />
+      <div className="app-body">
+        {activeTab === 'bedroom' ? (
+          <Bedroom screens={appState.screens} focusedScreenId={appState.focusedScreenId} />
+        ) : (
+          <Library />
+        )}
+      </div>
     </main>
   )
 }

@@ -2,7 +2,7 @@ export const PLATFORM_ORDER = ['youtube', 'instagram']
 
 export const INITIAL_APP_STATE = {
   activeLoginPlatform: null,
-  viewsHidden: false,
+  focusedScreenId: null,
   totalScreens: 0,
   screens: [],
   platforms: {

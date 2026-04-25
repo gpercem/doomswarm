@@ -1,5 +1,6 @@
-import { BrowserView, session } from 'electron'
+import { BrowserView, BrowserWindow, session } from 'electron'
 import { MOBILE_USER_AGENT, PLATFORM_ORDER, PLATFORMS, getPlatform } from '../config/platforms.js'
+import { WARMUP_VISIBLE_MS } from '../config/ui.js'
 import { getLoginViewBounds, getScreenLayoutItems } from '../view/layout.js'
 import { getPlatformKeyFromInput } from './shortcuts.js'
 import { getVideoDataExtractorScript } from './videoDataExtractors.js'
@@ -12,7 +13,8 @@ export class BrowserViewManager {
     this.loginView = null
     this.screenViews = []
     this.nextScreenId = 1
-    this.viewsHidden = false
+    this.focusedScreenId = null
+    this.focusedScreenBounds = null
   }
 
   getAppState() {
@@ -20,7 +22,7 @@ export class BrowserViewManager {
 
     return {
       activeLoginPlatform: this.activeLoginPlatform,
-      viewsHidden: this.viewsHidden,
+      focusedScreenId: this.focusedScreenId,
       platforms: Object.fromEntries(
         PLATFORM_ORDER.map((platformKey) => {
           const platform = PLATFORMS[platformKey]
@@ -117,23 +119,46 @@ export class BrowserViewManager {
       view,
       dataBounds: null,
       videoData: null,
-      videoDataError: null
+      videoDataError: null,
+      warmingUp: true,
+      warmupWindow: null
     }
 
     this.nextScreenId += 1
     this.attachPlatformShortcuts(view)
     this.attachVideoDataRefresh(screenView)
     this.screenViews.push(screenView)
-    mainWindow.addBrowserView(view)
-    this.tileViews()
+
+    screenView.warmupWindow = this.createWarmupWindow(mainWindow)
+    screenView.warmupWindow.addBrowserView(view)
+    view.setAutoResize({ width: false, height: false })
+    view.setBounds({ x: 0, y: 0, width: WARMUP_WINDOW_WIDTH, height: WARMUP_WINDOW_HEIGHT })
+    screenView.warmupWindow.showInactive()
+    this.bringMainWindowForward(mainWindow)
     this.broadcastState()
 
     try {
       await view.webContents.loadURL(platform.viewUrl)
-      this.refreshVideoDataForScreen(screenView)
     } catch (error) {
       console.error(`Failed to load ${platform.label}:`, error)
     }
+
+    setTimeout(() => {
+      this.closeWarmupWindow(screenView)
+
+      screenView.warmingUp = false
+      if (!mainWindow.isDestroyed() && !view.webContents.isDestroyed()) {
+        const [windowWidth, windowHeight] = mainWindow.getContentSize()
+        const layoutItems = getScreenLayoutItems(this.screenViews.length, windowWidth, windowHeight)
+        const screenIndex = Math.max(0, this.screenViews.indexOf(screenView))
+
+        view.setBounds(this.getParkedBoundsFor(layoutItems[screenIndex]?.viewBounds, windowWidth, windowHeight))
+        mainWindow.addBrowserView(view)
+      }
+
+      this.tileViews()
+      this.refreshVideoDataForScreen(screenView)
+    }, WARMUP_VISIBLE_MS)
 
     return this.getAppState()
   }
@@ -147,13 +172,16 @@ export class BrowserViewManager {
   }
 
   scrollAllViews() {
-    for (const { platformKey, view } of this.screenViews) {
+    for (const screenView of this.screenViews) {
+      const { platformKey, view } = screenView
       const { webContents } = view
 
-      if (webContents.isDestroyed()) {
+      if (webContents.isDestroyed() || screenView.warmingUp) {
         continue
       }
 
+      this.emitAgentScrolled(screenView.id)
+      this.keepViewActive(view)
       this.swipeToNextItem(view, platformKey).catch((error) => {
         console.warn('Swipe input failed:', error)
       })
@@ -162,6 +190,16 @@ export class BrowserViewManager {
     setTimeout(() => {
       this.refreshVideoData()
     }, 3_500)
+  }
+
+  emitAgentScrolled(screenId) {
+    const mainWindow = this.getMainWindow()
+
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      return
+    }
+
+    mainWindow.webContents.send('agent-scrolled', { screenId, at: Date.now() })
   }
 
   async grabVideoData() {
@@ -221,20 +259,28 @@ export class BrowserViewManager {
     return result
   }
 
-  setViewsHidden(hidden) {
-    this.viewsHidden = Boolean(hidden)
+  setFocusedScreen({ screenId, bounds } = {}) {
+    const exists = screenId != null && this.screenViews.some((screenView) => screenView.id === screenId)
+
+    this.focusedScreenId = exists ? screenId : null
+    this.focusedScreenBounds = exists && bounds ? sanitizeBounds(bounds) : null
     this.tileViews()
     this.broadcastState()
 
     return this.getAppState()
   }
 
-  hideBoundsFor(visibleBounds) {
+  getParkedBoundsFor(visibleBounds, windowWidth, windowHeight) {
+    const width = Math.max(1, Math.round(visibleBounds?.width ?? 360))
+    const height = Math.max(1, Math.round(visibleBounds?.height ?? 640))
+    const keepAliveEdgeWidth = 1
+    const loginBounds = getLoginViewBounds(windowWidth, windowHeight)
+
     return {
-      x: -100000,
-      y: -100000,
-      width: Math.max(1, visibleBounds.width),
-      height: Math.max(1, visibleBounds.height)
+      x: Math.max(0, windowWidth - keepAliveEdgeWidth),
+      y: loginBounds.y,
+      width,
+      height
     }
   }
 
@@ -249,8 +295,8 @@ export class BrowserViewManager {
 
     if (this.loginView && !this.loginView.webContents.isDestroyed()) {
       const loginBounds = getLoginViewBounds(windowWidth, windowHeight)
-      this.loginView.setBounds(this.viewsHidden ? this.hideBoundsFor(loginBounds) : loginBounds)
-      this.loginView.setAutoResize({ width: !this.viewsHidden, height: !this.viewsHidden })
+      this.loginView.setBounds(loginBounds)
+      this.loginView.setAutoResize({ width: true, height: true })
       return
     }
 
@@ -260,16 +306,33 @@ export class BrowserViewManager {
 
     const layoutItems = getScreenLayoutItems(this.screenViews.length, windowWidth, windowHeight)
 
-    this.screenViews.forEach(({ view }, index) => {
+    let focusedView = null
+
+    this.screenViews.forEach((screenView, index) => {
+      const { view } = screenView
+
       if (view.webContents.isDestroyed()) {
         return
       }
 
-      this.screenViews[index].dataBounds = layoutItems[index].dataBounds
-      const visibleBounds = layoutItems[index].viewBounds
-      view.setBounds(this.viewsHidden ? this.hideBoundsFor(visibleBounds) : visibleBounds)
+      screenView.dataBounds = layoutItems[index].dataBounds
       view.setAutoResize({ width: false, height: false })
+
+      if (screenView.warmingUp) {
+        return
+      }
+
+      if (this.focusedScreenId === screenView.id && this.focusedScreenBounds) {
+        view.setBounds(this.focusedScreenBounds)
+        focusedView = view
+      } else {
+        view.setBounds(this.getParkedBoundsFor(layoutItems[index].viewBounds, windowWidth, windowHeight))
+      }
     })
+
+    if (focusedView) {
+      mainWindow.setTopBrowserView(focusedView)
+    }
 
     this.broadcastState()
   }
@@ -289,8 +352,9 @@ export class BrowserViewManager {
     this.removeLoginView()
 
     while (this.screenViews.length > 0) {
-      const { view } = this.screenViews.pop()
-      this.removeBrowserView(view)
+      const screenView = this.screenViews.pop()
+      this.closeWarmupWindow(screenView)
+      this.removeBrowserView(screenView.view)
     }
   }
 
@@ -477,13 +541,94 @@ export class BrowserViewManager {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
-        webSecurity: false
+        webSecurity: false,
+        backgroundThrottling: false,
+        offscreen: false
       }
     })
 
     view.webContents.setUserAgent(MOBILE_USER_AGENT)
+    view.webContents.setBackgroundThrottling(false)
+    view.webContents.on('did-finish-load', () => this.keepViewActive(view))
+    view.webContents.on('did-navigate-in-page', () => this.keepViewActive(view))
 
     return view
+  }
+
+  createWarmupWindow(parentWindow) {
+    const parentBounds = parentWindow.getBounds()
+    const x = parentBounds.x + Math.max(0, Math.round((parentBounds.width - WARMUP_WINDOW_WIDTH) / 2))
+    const y = parentBounds.y + Math.max(0, Math.round((parentBounds.height - WARMUP_WINDOW_HEIGHT) / 2))
+
+    return new BrowserWindow({
+      show: false,
+      frame: false,
+      focusable: false,
+      resizable: false,
+      minimizable: false,
+      maximizable: false,
+      skipTaskbar: true,
+      width: WARMUP_WINDOW_WIDTH,
+      height: WARMUP_WINDOW_HEIGHT,
+      x,
+      y,
+      title: 'Doomswarm Agent Warmup',
+      backgroundColor: '#0A0A14'
+    })
+  }
+
+  bringMainWindowForward(mainWindow) {
+    if (mainWindow.isDestroyed()) {
+      return
+    }
+
+    if (mainWindow.isMinimized()) {
+      mainWindow.restore()
+    }
+
+    mainWindow.show()
+    mainWindow.focus()
+    mainWindow.moveTop()
+  }
+
+  closeWarmupWindow(screenView) {
+    const { warmupWindow, view } = screenView
+
+    if (!warmupWindow || warmupWindow.isDestroyed()) {
+      screenView.warmupWindow = null
+      return
+    }
+
+    if (!view.webContents.isDestroyed()) {
+      try {
+        warmupWindow.removeBrowserView(view)
+      } catch (error) {
+        // The view may already have been detached during shutdown.
+      }
+    }
+
+    screenView.warmupWindow = null
+    warmupWindow.destroy()
+  }
+
+  keepViewActive(view) {
+    const { webContents } = view
+
+    if (webContents.isDestroyed()) {
+      return
+    }
+
+    webContents.executeJavaScript(KEEP_VISIBLE_SCRIPT, true).catch(() => {})
+
+    try {
+      if (!webContents.debugger.isAttached()) {
+        webContents.debugger.attach('1.3')
+      }
+
+      webContents.debugger.sendCommand('Page.setWebLifecycleState', { state: 'active' }).catch(() => {})
+    } catch (error) {
+      // Some pages or debugger states reject lifecycle nudges; the visibility shim above still helps.
+    }
   }
 
   removeBrowserView(view) {
@@ -496,6 +641,38 @@ export class BrowserViewManager {
     if (!view.webContents.isDestroyed()) {
       view.webContents.destroy()
     }
+  }
+}
+
+const WARMUP_WINDOW_WIDTH = 360
+const WARMUP_WINDOW_HEIGHT = 640
+
+const KEEP_VISIBLE_SCRIPT = `(${(() => {
+  try {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false })
+    Object.defineProperty(document, 'webkitVisibilityState', { configurable: true, get: () => 'visible' })
+    Object.defineProperty(document, 'webkitHidden', { configurable: true, get: () => false })
+  } catch (error) { /* noop */ }
+
+  document.addEventListener('visibilitychange', (event) => event.stopImmediatePropagation(), true)
+  window.addEventListener('blur', (event) => event.stopImmediatePropagation(), true)
+  window.addEventListener('focus', (event) => event.stopImmediatePropagation(), true)
+
+  document.dispatchEvent(new Event('visibilitychange'))
+  window.dispatchEvent(new Event('focus'))
+
+  try {
+    Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => true })
+  } catch (error) { /* noop */ }
+}).toString()})()`
+
+function sanitizeBounds(bounds) {
+  return {
+    x: Math.round(Number(bounds.x) || 0),
+    y: Math.round(Number(bounds.y) || 0),
+    width: Math.max(1, Math.round(Number(bounds.width) || 1)),
+    height: Math.max(1, Math.round(Number(bounds.height) || 1))
   }
 }
 

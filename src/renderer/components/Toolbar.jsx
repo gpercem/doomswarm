@@ -1,19 +1,22 @@
 import { useMemo } from 'react'
 import { PLATFORM_ORDER } from '../state/appState.js'
-import Button from './ui/Button.jsx'
 import PlatformControls from './PlatformControls.jsx'
 
-export default function Toolbar({ appState, busyAction, runAction }) {
+export const TABS = [
+  { key: 'bedroom', label: 'Bedroom' },
+  { key: 'library', label: 'Library' }
+]
+
+export default function Toolbar({ appState, busyAction, runAction, activeTab, onTabChange }) {
   const activePlatform = appState.activeLoginPlatform
   const activePlatformLabel = activePlatform ? appState.platforms[activePlatform]?.label : null
-  const viewsHidden = Boolean(appState.viewsHidden)
   const statusText = useMemo(() => {
     if (activePlatformLabel) {
       return `Logging in to ${activePlatformLabel}`
     }
 
     if (PLATFORM_ORDER.every((platformKey) => appState.platforms[platformKey]?.loggedIn)) {
-      return `Ready \u00B7 ${appState.totalScreens} screens`
+      return `Ready · ${appState.totalScreens} screens`
     }
 
     return 'Log in to get started'
@@ -26,6 +29,19 @@ export default function Toolbar({ appState, busyAction, runAction }) {
         <span className="toolbar-status">{statusText}</span>
       </div>
 
+      <nav className="toolbar-tabs" aria-label="View tabs">
+        {TABS.map((tab) => (
+          <button
+            key={tab.key}
+            type="button"
+            className={`toolbar-tab${activeTab === tab.key ? ' active' : ''}`}
+            onClick={() => onTabChange(tab.key)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </nav>
+
       <div className="toolbar-actions">
         {PLATFORM_ORDER.map((platformKey) => (
           <PlatformControls
@@ -37,14 +53,6 @@ export default function Toolbar({ appState, busyAction, runAction }) {
             runAction={runAction}
           />
         ))}
-        <Button
-          variant={viewsHidden ? 'success' : 'outline'}
-          size="sm"
-          disabled={busyAction !== null}
-          onClick={() => runAction('views:toggle-hidden', () => window.electronAPI.setViewsHidden(!viewsHidden))}
-        >
-          {viewsHidden ? 'Show views' : 'Hide views'}
-        </Button>
       </div>
     </header>
   )
