@@ -8,6 +8,10 @@ const SELECT_COLUMNS = `
   updated_at AS updatedAt,
   screen_id AS screenId,
   agent_index AS agentIndex,
+  agent_name AS agentName,
+  agent_number AS agentNumber,
+  agent_handle AS agentHandle,
+  agent_tags_json AS agentTagsJson,
   platform_key AS platformKey,
   platform_label AS platformLabel,
   video_key AS videoKey,
@@ -42,6 +46,10 @@ export class AgentMemoryStore {
         updated_at TEXT NOT NULL,
         screen_id INTEGER,
         agent_index INTEGER,
+        agent_name TEXT,
+        agent_number TEXT,
+        agent_handle TEXT,
+        agent_tags_json TEXT,
         platform_key TEXT NOT NULL,
         platform_label TEXT,
         video_key TEXT,
@@ -66,6 +74,11 @@ export class AgentMemoryStore {
       CREATE INDEX IF NOT EXISTS idx_agent_memories_video_key
         ON agent_memories(video_key);
     `)
+
+    ensureColumn(this.db, 'agent_memories', 'agent_name', 'TEXT')
+    ensureColumn(this.db, 'agent_memories', 'agent_number', 'TEXT')
+    ensureColumn(this.db, 'agent_memories', 'agent_handle', 'TEXT')
+    ensureColumn(this.db, 'agent_memories', 'agent_tags_json', 'TEXT')
   }
 
   close() {
@@ -83,6 +96,10 @@ export class AgentMemoryStore {
         updated_at,
         screen_id,
         agent_index,
+        agent_name,
+        agent_number,
+        agent_handle,
+        agent_tags_json,
         platform_key,
         platform_label,
         video_key,
@@ -100,12 +117,16 @@ export class AgentMemoryStore {
         status,
         error
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       memory.createdAt ?? now,
       now,
       memory.screenId ?? null,
       memory.agentIndex ?? null,
+      memory.agentName ?? null,
+      memory.agentNumber ?? null,
+      memory.agentHandle ?? null,
+      stringifyOptionalJson(memory.agentTags),
       memory.platformKey,
       memory.platformLabel ?? null,
       memory.videoKey ?? null,
@@ -232,11 +253,131 @@ function parseOptionalJson(value) {
   }
 }
 
+function ensureColumn(db, tableName, columnName, definition) {
+  const existingColumns = db.prepare(`PRAGMA table_info(${tableName})`).all()
+
+  if (existingColumns.some((column) => column.name === columnName)) {
+    return
+  }
+
+  db.exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definition}`)
+}
+
 function normalizeMemoryRow(row) {
+  const providerResponse = parseOptionalJson(row.providerResponseJson)
+  const commentary =
+    parseOptionalJson(row.commentaryJson) ??
+    parseOptionalJson(row.commentaryText) ??
+    findStructuredCommentary(providerResponse) ??
+    parseOptionalJson(extractProviderText(providerResponse))
+
   return {
     ...row,
+    agentTags: parseOptionalJson(row.agentTagsJson) ?? [],
     videoData: parseOptionalJson(row.videoDataJson),
-    commentary: parseOptionalJson(row.commentaryJson),
-    providerResponse: parseOptionalJson(row.providerResponseJson)
+    commentary,
+    providerResponse
   }
 }
+
+function findStructuredCommentary(value, visited = new WeakSet()) {
+  if (!value || typeof value !== 'object') {
+    return null
+  }
+
+  if (visited.has(value)) {
+    return null
+  }
+
+  visited.add(value)
+
+  if (
+    Object.prototype.hasOwnProperty.call(value, 'video_metadata') &&
+    Object.prototype.hasOwnProperty.call(value, 'ranking_metrics') &&
+    Object.prototype.hasOwnProperty.call(value, 'viral_intelligence')
+  ) {
+    return value
+  }
+
+  for (const [key, child] of Object.entries(value)) {
+    if (PROVIDER_TEXT_IGNORED_KEYS.has(key.toLowerCase())) {
+      continue
+    }
+
+    const found = findStructuredCommentary(child, visited)
+
+    if (found) {
+      return found
+    }
+  }
+
+  return null
+}
+
+function extractProviderText(value, visited = new WeakSet()) {
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+
+    return trimmed ? trimmed : null
+  }
+
+  if (Array.isArray(value)) {
+    const parts = value.map((item) => extractProviderText(item, visited)).filter(Boolean)
+
+    return parts.length > 0 ? parts.join('\n') : null
+  }
+
+  if (!value || typeof value !== 'object') {
+    return null
+  }
+
+  if (visited.has(value)) {
+    return null
+  }
+
+  visited.add(value)
+
+  for (const key of ['debugoutput', 'answer', 'raw', 'text', 'output', 'response', 'message', 'generatedText']) {
+    if (!Object.prototype.hasOwnProperty.call(value, key)) {
+      continue
+    }
+
+    const found = extractProviderText(value[key], visited)
+
+    if (found) {
+      return found
+    }
+  }
+
+  for (const [key, child] of Object.entries(value)) {
+    if (PROVIDER_TEXT_IGNORED_KEYS.has(key.toLowerCase())) {
+      continue
+    }
+
+    if (!child || typeof child !== 'object') {
+      continue
+    }
+
+    const found = extractProviderText(child, visited)
+
+    if (found) {
+      return found
+    }
+  }
+
+  return null
+}
+
+const PROVIDER_TEXT_IGNORED_KEYS = new Set([
+  'parameters',
+  'prompt',
+  'inputimage',
+  'inputall',
+  'inputimages',
+  'systeminstructions',
+  'user_id',
+  'session_id',
+  'taskreference',
+  'socketaccesstoken',
+  'media'
+])

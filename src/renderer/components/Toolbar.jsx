@@ -11,8 +11,6 @@ export const TABS = [
 export default function Toolbar({ appState, busyAction, runAction, activeTab, onTabChange }) {
   const activePlatform = appState.activeLoginPlatform
   const activePlatformLabel = activePlatform ? appState.platforms[activePlatform]?.label : null
-  const selectedModelKey = appState.llm?.selectedModelKey
-  const llmModels = appState.llm?.models ?? []
   const statusText = useMemo(() => {
     if (activePlatformLabel) {
       return `Logging in to ${activePlatformLabel}`
@@ -46,21 +44,6 @@ export default function Toolbar({ appState, busyAction, runAction, activeTab, on
       </nav>
 
       <div className="toolbar-actions">
-        <label className="llm-model-picker">
-          <span>LLM</span>
-          <select
-            value={selectedModelKey ?? ''}
-            disabled={busyAction !== null || llmModels.length === 0}
-            onChange={(event) => runAction('llm:model', () => window.electronAPI.setLlmModel(event.target.value))}
-          >
-            {llmModels.map((model) => (
-              <option key={model.key} value={model.key}>
-                {model.label}
-              </option>
-            ))}
-          </select>
-        </label>
-
         {PLATFORM_ORDER.map((platformKey) => (
           <PlatformControls
             key={platformKey}

@@ -1,6 +1,6 @@
 const DEFAULT_PROVIDER_KEY = 'wiro-grok'
 const TASK_POLL_INTERVAL_MS = 2_000
-const TASK_TIMEOUT_MS = 180_000
+const TASK_TIMEOUT_MS = 300_000
 
 export function createVideoAnalysisProvider({ providerKey = process.env.DOOMSWARM_LLM_PROVIDER, wiroGrokClient }) {
   const normalizedProviderKey = (providerKey || DEFAULT_PROVIDER_KEY).toLowerCase()
@@ -29,6 +29,7 @@ class WiroVideoAnalysisProvider {
       options: {
         temperature: 0.2,
         topP: 0.9,
+        maxOutputTokens: 4096,
         reasoning: false,
         webSearch: false
       }
@@ -74,7 +75,15 @@ class WiroVideoAnalysisProvider {
         throw new Error(extractModelText(latestDetail) ?? 'The video analysis task failed.')
       }
 
-      if (isCompletedTask(latestDetail) || (!hasRunningTaskStatus(latestDetail) && hasModelOutput(latestDetail))) {
+      if (isCompletedTask(latestDetail)) {
+        if (hasModelOutput(latestDetail) || findFirstTextOutputFile(latestDetail)) {
+          return latestDetail
+        }
+
+        throw new Error('The video analysis task finished without readable output.')
+      }
+
+      if (!hasRunningTaskStatus(latestDetail) && hasModelOutput(latestDetail)) {
         return latestDetail
       }
     }
@@ -85,13 +94,14 @@ class WiroVideoAnalysisProvider {
 
 function createVideoAnalysisPrompt({ videoData, screenshotCount, userNiche }) {
   const targetNiche = normalizeUserNiche(userNiche)
+  const promptVideoData = compactVideoDataForPrompt(videoData)
 
   return [
     'You are an unsentimental short-form video critic for a multi-agent watch history system.',
     `You are given a contact sheet made from ${screenshotCount} screenshots sampled while the agent watched the video, plus extracted platform metadata.`,
-    'Your job is to give an honest, evidence-based review, not encouragement. Most short-form videos are average or weak.',
-    'Score harshly against the best short-form videos on YouTube Shorts, Instagram Reels, and TikTok, not against casual personal posts.',
-    'Do not inflate scores because the video is clear, complete, familiar, pleasant, or professionally shot. A polished but ordinary video should still score around 4 or 5.',
+    'Your job is to give an honest, evidence-based review, not encouragement. Most short-form videos are average or weak, but the scoring should still use the full 0-10 range when the evidence earns it.',
+    'Score against competitive public short-form videos on YouTube Shorts, Instagram Reels, and TikTok. Use best-in-class videos as the benchmark only for scores of 8 or higher.',
+    'Do not inflate scores because the video is clear, complete, familiar, pleasant, or professionally shot. A polished but ordinary video should still score around 5, while a video with a clear hook and one standout strength can score 6.',
     'Return only valid JSON. Do not wrap it in Markdown.',
     'Use this exact top-level shape:',
     JSON.stringify(
@@ -129,19 +139,19 @@ function createVideoAnalysisPrompt({ videoData, screenshotCount, userNiche }) {
     '0 = broken, unreadable, empty, or impossible to evaluate.',
     '1-2 = very weak; no clear hook, little originality, confusing execution, or almost no retention value.',
     '3-4 = below average; understandable but generic, slow, derivative, or unlikely to hold attention.',
-    '5 = average competent feed content. This is not a compliment. Use 5 only when the video has a real hook and basic execution but no standout edge.',
-    '6 = clearly above average with at least one specific strength visible in the screenshots or metadata.',
-    '7 = strong and memorable; multiple concrete strengths, likely to outperform normal feed content.',
+    '5 = average competent feed content. This is not a compliment, but it is fair for ordinary videos with basic execution.',
+    '6 = above average; one clear strength such as a strong hook, distinctive visual idea, useful trend fit, or unusually crisp execution.',
+    '7 = strong; multiple concrete strengths and a good chance to outperform normal feed content. Use when the evidence is specific, not perfect.',
     '8 = excellent; unusually strong hook, pacing, execution, and shareability. Rare.',
     '9 = near best-in-class. Reserve for videos with exceptional evidence across nearly every metric.',
     '10 = platform-defining outlier. Almost never use.',
-    'Default low when uncertain: if screenshots or metadata do not show clear evidence for a metric, score that metric 0-4.',
+    'Default cautious when uncertain: if screenshots or metadata do not show clear evidence for a metric, score that metric 2-5 depending on how complete and coherent the observed video appears.',
     'Hard caps:',
     '- If the opening hook is unclear or missing, hook_efficiency must be 4 or lower and retention_potential must be 5 or lower.',
-    '- If the concept is a common trend/template with no visible twist, creativity must be 4 or lower.',
-    '- If production is merely clean but not visually distinctive, production_quality must be 5 or lower.',
-    '- If the video has no obvious trend signal, trend_alignment must be 4 or lower.',
-    '- If the video is difficult to reproduce from the observed material, replicability_score must be 4 or lower.',
+    '- If the concept is a common trend/template with no visible twist, creativity must be 5 or lower.',
+    '- If production is merely clean but not visually distinctive, production_quality must be 6 or lower.',
+    '- If the video has no obvious trend signal, trend_alignment must be 5 or lower.',
+    '- If the video is difficult to reproduce from the observed material, replicability_score must be 5 or lower.',
     'Niche similarity scoring:',
     '- Compare the observed video content against the stored user niche below, not just broad category labels.',
     '- 0 means no stored user niche or no meaningful overlap.',
@@ -154,11 +164,11 @@ function createVideoAnalysisPrompt({ videoData, screenshotCount, userNiche }) {
     '- If no stored user niche is provided, set niche_similarity.score to 0, target_niche to an empty string, and explain that no user niche has been set.',
     'When writing summary, primary_hook, pattern_interrupts, and replication_idea, name specific visible evidence from the screenshots or metadata. If evidence is missing, say so plainly.',
     'When writing niche_similarity.rationale and useful_content_angle, cite specific evidence from the screenshots or metadata and explain the fit to the stored user niche.',
-    'Before finalizing, mentally compare the five ranking_metrics. If most are 6 or higher, ask whether the video is truly strong enough to beat ordinary feed content; lower any score that lacks concrete evidence.',
+    'Before finalizing, mentally compare the five ranking_metrics. If most are 6 or higher, make sure each 6 or 7 has concrete evidence. Lower only scores that lack evidence; do not compress every competent video back to 5. Treat 8 or higher as rare and requiring unusually strong evidence.',
     'Stored user niche:',
     targetNiche,
     'Extracted platform metadata:',
-    JSON.stringify(videoData ?? null, null, 2)
+    JSON.stringify(promptVideoData, null, 2)
   ].join('\n\n')
 }
 
@@ -203,15 +213,18 @@ function isCompletedTask(value) {
 function hasRunningTaskStatus(value) {
   const status = String(findFirstValue(value, ['status', 'state']) ?? '').toLowerCase()
 
-  return [
+  const runningStatuses = [
     'task_queue',
     'task_accept',
     'task_assign',
     'task_preprocess_start',
     'task_preprocess_end',
     'task_start',
-    'task_output'
-  ].includes(status)
+    'task_output',
+    'task_postprocess_start'
+  ]
+
+  return runningStatuses.includes(status) || status.includes('running') || status.includes('processing')
 }
 
 function isFailedTask(value) {
@@ -220,32 +233,68 @@ function isFailedTask(value) {
   return ['fail', 'failed', 'error', 'cancel', 'killed'].some((token) => status.includes(token))
 }
 
-function extractModelText(value) {
+function extractModelText(value, visited = new WeakSet()) {
   if (typeof value === 'string') {
-    return value
+    const trimmed = value.trim()
+
+    return trimmed ? trimmed : null
+  }
+
+  if (Array.isArray(value)) {
+    const parts = value.map((item) => extractModelText(item, visited)).filter(Boolean)
+
+    return parts.length > 0 ? parts.join('\n') : null
   }
 
   if (!value || typeof value !== 'object') {
     return null
   }
 
-  const direct = findFirstValue(value, [
+  if (visited.has(value)) {
+    return null
+  }
+
+  visited.add(value)
+
+  for (const key of [
+    'debugoutput',
+    'answer',
+    'raw',
     'text',
     'output',
     'response',
-    'answer',
-    'content',
     'message',
-    'generatedText',
-    'debugoutput'
-  ])
+    'generatedText'
+  ]) {
+    if (!Object.prototype.hasOwnProperty.call(value, key)) {
+      continue
+    }
 
-  if (typeof direct === 'string') {
-    return direct
+    const nested = extractModelText(value[key], visited)
+
+    if (nested) {
+      return nested
+    }
   }
 
-  if (direct && typeof direct === 'object') {
-    const nested = extractModelText(direct)
+  if (Object.prototype.hasOwnProperty.call(value, 'content')) {
+    const nested = extractModelText(value.content, visited)
+
+    if (nested) {
+      return nested
+    }
+  }
+
+  for (const [key, child] of Object.entries(value)) {
+    if (MODEL_TEXT_IGNORED_KEYS.has(key.toLowerCase())) {
+      continue
+    }
+
+    if (!child || typeof child !== 'object') {
+      continue
+    }
+
+    const nested = extractModelText(child, visited)
 
     if (nested) {
       return nested
@@ -253,6 +302,66 @@ function extractModelText(value) {
   }
 
   return null
+}
+
+const MODEL_TEXT_IGNORED_KEYS = new Set([
+  'parameters',
+  'prompt',
+  'inputimage',
+  'inputall',
+  'inputimages',
+  'systeminstructions',
+  'user_id',
+  'session_id',
+  'taskreference',
+  'socketaccesstoken',
+  'media'
+])
+
+function compactVideoDataForPrompt(videoData) {
+  if (!videoData || typeof videoData !== 'object') {
+    return videoData ?? null
+  }
+
+  return compactValue(
+    {
+      capturedAt: videoData.capturedAt,
+      pageUrl: videoData.pageUrl,
+      platform: videoData.platform,
+      shortcode: videoData.shortcode,
+      videoId: videoData.videoId,
+      username: videoData.username,
+      title: videoData.title,
+      caption: videoData.caption,
+      link: videoData.link,
+      canonicalUrl: videoData.canonicalUrl,
+      durationSeconds: videoData.durationSeconds,
+      counts: videoData.counts,
+      countText: videoData.countText,
+      error: videoData.error
+    },
+    { maxStringLength: 500 }
+  )
+}
+
+function compactValue(value, { maxStringLength }) {
+  if (typeof value === 'string') {
+    return value.length > maxStringLength ? `${value.slice(0, maxStringLength)}...` : value
+  }
+
+  if (Array.isArray(value)) {
+    return value.map((item) => compactValue(item, { maxStringLength }))
+  }
+
+  if (!value || typeof value !== 'object') {
+    return value
+  }
+
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([, child]) => child !== undefined)
+      .map(([key, child]) => [key, compactValue(child, { maxStringLength })])
+  )
 }
 
 async function fetchTextOutput(value) {

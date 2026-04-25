@@ -13,6 +13,7 @@ export const electronApi = {
   listAgentMemories: (options) => ipcRenderer.invoke('list-agent-memories', options),
   analyzeScreenMemory: (screenId, options) => ipcRenderer.invoke('analyze-screen-memory', screenId, options),
   setLlmModel: (modelKey) => ipcRenderer.invoke('set-llm-model', modelKey),
+  setLikeSimilarVideosToNiche: (enabled) => ipcRenderer.invoke('set-like-similar-videos-to-niche', enabled),
   generateUserNiche: (payload) => ipcRenderer.invoke('generate-user-niche', payload),
   clearUserNiche: () => ipcRenderer.invoke('clear-user-niche'),
   copyText: (text) => clipboard.writeText(text),

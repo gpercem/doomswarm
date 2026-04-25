@@ -22,7 +22,14 @@ export default function App() {
         {activeTab === 'bedroom' ? (
           <Bedroom screens={appState.screens} focusedScreenId={appState.focusedScreenId} />
         ) : activeTab === 'library' ? (
-          <Library memories={appState.memories} userNiche={appState.userNiche} />
+          <Library
+            memories={appState.memories}
+            userNiche={appState.userNiche}
+            llm={appState.llm}
+            automation={appState.automation}
+            busyAction={busyAction}
+            runAction={runAction}
+          />
         ) : (
           <DebugTab requests={appState.aiDebugRequests} />
         )}

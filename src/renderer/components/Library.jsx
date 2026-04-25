@@ -14,6 +14,13 @@ const NICHE_MODES = [
   { key: 'description', label: 'Describe yourself', placeholder: 'What do you make, sell, teach, or post about?' }
 ]
 
+const LIBRARY_TABS = [
+  { key: 'creation', label: 'Creation' },
+  { key: 'analytics', label: 'Analytics' },
+  { key: 'memories', label: 'Memories' },
+  { key: 'configuration', label: 'Configuration' }
+]
+
 function formatDate(value) {
   if (!value) {
     return '--'
@@ -127,6 +134,19 @@ function getPlatformLabel(memory) {
   return memory.platformLabel || memory.platformKey || 'Platform'
 }
 
+function getAgentLabel(memory) {
+  return memory.agentHandle || memory.agentName || `Agent #${(memory.agentIndex ?? 0) + 1}`
+}
+
+function getAgentTags(memory) {
+  return Array.from(new Set([
+    ...(Array.isArray(memory.agentTags) ? memory.agentTags : []),
+    getPlatformLabel(memory),
+    getNiche(memory),
+    getStatusLabel(memory.status)
+  ].filter(Boolean)))
+}
+
 function matchesSearch(memory, searchTerm) {
   if (!searchTerm) {
     return true
@@ -140,7 +160,9 @@ function matchesSearch(memory, searchTerm) {
     getNicheSimilarityReason(memory),
     getPrimaryHook(memory),
     getReplicationIdea(memory),
-    getPlatformLabel(memory)
+    getPlatformLabel(memory),
+    getAgentLabel(memory),
+    ...getAgentTags(memory)
   ]
     .join(' ')
     .toLowerCase()
@@ -198,6 +220,541 @@ function SimilarityMeter({ memory }) {
         <span style={{ width: `${width}%` }} />
       </div>
       {reason ? <div className="memory-similarity-reason">{reason}</div> : null}
+    </div>
+  )
+}
+
+function clampPercent(value) {
+  const number = Number(value)
+
+  return Number.isFinite(number) ? Math.max(0, Math.min(100, number)) : 0
+}
+
+function average(values) {
+  const validValues = values.filter((value) => Number.isFinite(value))
+
+  if (validValues.length === 0) {
+    return null
+  }
+
+  return validValues.reduce((total, value) => total + value, 0) / validValues.length
+}
+
+function getReplicabilityScore(memory) {
+  const value = Number(memory.commentary?.viral_intelligence?.replicability_score)
+
+  return Number.isFinite(value) ? Math.max(0, Math.min(10, value)) : null
+}
+
+function getMemoryTime(memory) {
+  const time = new Date(memory.createdAt).getTime()
+
+  return Number.isFinite(time) ? time : 0
+}
+
+function getMetricTone(value) {
+  if (value === null) {
+    return 'muted'
+  }
+
+  if (value >= 7) {
+    return 'strong'
+  }
+
+  if (value >= 5) {
+    return 'steady'
+  }
+
+  return 'weak'
+}
+
+function createBucketKey(memory, key) {
+  const agentKey = memory.agentHandle || (memory.agentIndex ?? 'unknown')
+
+  return `${memory.platformKey || 'unknown'}:${agentKey}:${key}`
+}
+
+function summarizeAnalytics(memories) {
+  const items = memories ?? []
+  const completed = items.filter((memory) => memory.status === 'complete')
+  const scored = items
+    .map((memory) => ({ memory, score: getOverallScore(memory) }))
+    .filter((item) => item.score !== null)
+  const similar = items
+    .map((memory) => ({ memory, score: getNicheSimilarity(memory) }))
+    .filter((item) => item.score !== null)
+  const replicable = items
+    .map((memory) => ({ memory, score: getReplicabilityScore(memory) }))
+    .filter((item) => item.score !== null)
+  const totalShots = items.reduce((total, memory) => total + (Number(memory.screenshotCount) || 0), 0)
+  const averageScore = average(scored.map((item) => item.score))
+  const averageSimilarity = average(similar.map((item) => item.score))
+  const averageReplicability = average(replicable.map((item) => item.score))
+  const metricAverages = METRIC_DEFINITIONS.map((metric) => {
+    const value = average(items.map((memory) => getMetricValue(memory, metric.key)).filter((score) => score !== null))
+
+    return {
+      ...metric,
+      value,
+      width: value === null ? 0 : value * 10,
+      tone: getMetricTone(value)
+    }
+  })
+  const bestVideos = [...scored]
+    .sort((a, b) => b.score - a.score || getMemoryTime(b.memory) - getMemoryTime(a.memory))
+    .slice(0, 5)
+  const similarVideos = [...similar]
+    .sort((a, b) => b.score - a.score || getMemoryTime(b.memory) - getMemoryTime(a.memory))
+    .slice(0, 5)
+  const platformBuckets = Array.from(
+    items.reduce((buckets, memory) => {
+      const key = memory.platformKey || 'unknown'
+      const bucket = buckets.get(key) ?? {
+        key,
+        label: getPlatformLabel(memory),
+        count: 0,
+        shots: 0,
+        scores: [],
+        similarities: []
+      }
+
+      bucket.count += 1
+      bucket.shots += Number(memory.screenshotCount) || 0
+
+      const score = getOverallScore(memory)
+      const similarity = getNicheSimilarity(memory)
+
+      if (score !== null) {
+        bucket.scores.push(score)
+      }
+
+      if (similarity !== null) {
+        bucket.similarities.push(similarity)
+      }
+
+      buckets.set(key, bucket)
+
+      return buckets
+    }, new Map()).values()
+  )
+    .map((bucket) => ({
+      ...bucket,
+      share: items.length > 0 ? (bucket.count / items.length) * 100 : 0,
+      averageScore: average(bucket.scores),
+      averageSimilarity: average(bucket.similarities)
+    }))
+    .sort((a, b) => b.count - a.count)
+  const agentRows = Array.from(
+    items.reduce((buckets, memory) => {
+      const key = createBucketKey(memory, 'agent')
+      const bucket = buckets.get(key) ?? {
+        key,
+        label: getAgentLabel(memory),
+        count: 0,
+        shots: 0,
+        completed: 0,
+        scores: [],
+        similarities: [],
+        tags: getAgentTags(memory)
+      }
+
+      bucket.count += 1
+      bucket.shots += Number(memory.screenshotCount) || 0
+
+      if (memory.status === 'complete') {
+        bucket.completed += 1
+      }
+
+      const score = getOverallScore(memory)
+      const similarity = getNicheSimilarity(memory)
+
+      if (score !== null) {
+        bucket.scores.push(score)
+      }
+
+      if (similarity !== null) {
+        bucket.similarities.push(similarity)
+      }
+
+      buckets.set(key, bucket)
+
+      return buckets
+    }, new Map()).values()
+  )
+    .map((bucket) => ({
+      ...bucket,
+      averageScore: average(bucket.scores),
+      averageSimilarity: average(bucket.similarities)
+    }))
+    .sort((a, b) => (b.averageScore ?? -1) - (a.averageScore ?? -1) || b.count - a.count)
+    .slice(0, 6)
+  const nicheRows = Array.from(
+    items.reduce((buckets, memory) => {
+      const label = getNiche(memory)
+      const bucket = buckets.get(label) ?? {
+        label,
+        count: 0,
+        scores: [],
+        similarities: []
+      }
+
+      bucket.count += 1
+
+      const score = getOverallScore(memory)
+      const similarity = getNicheSimilarity(memory)
+
+      if (score !== null) {
+        bucket.scores.push(score)
+      }
+
+      if (similarity !== null) {
+        bucket.similarities.push(similarity)
+      }
+
+      buckets.set(label, bucket)
+
+      return buckets
+    }, new Map()).values()
+  )
+    .map((bucket) => ({
+      ...bucket,
+      averageScore: average(bucket.scores),
+      averageSimilarity: average(bucket.similarities)
+    }))
+    .sort((a, b) => b.count - a.count || (b.averageScore ?? -1) - (a.averageScore ?? -1))
+    .slice(0, 6)
+  const recentTrend = [...items]
+    .sort((a, b) => getMemoryTime(a) - getMemoryTime(b))
+    .slice(-14)
+    .map((memory) => ({
+      id: memory.id,
+      title: getMemoryTitle(memory),
+      score: getOverallScore(memory),
+      similarity: getNicheSimilarity(memory),
+      createdAt: memory.createdAt
+    }))
+  const ideaRows = items
+    .filter((memory) => getPrimaryHook(memory) !== '--' || getReplicationIdea(memory) !== '--')
+    .sort((a, b) => getMemoryTime(b) - getMemoryTime(a))
+    .slice(0, 5)
+
+  return {
+    total: items.length,
+    completed: completed.length,
+    totalShots,
+    averageScore,
+    averageSimilarity,
+    averageReplicability,
+    metricAverages,
+    bestVideos,
+    similarVideos,
+    platformBuckets,
+    agentRows,
+    nicheRows,
+    recentTrend,
+    ideaRows,
+    lastUpdatedAt: items[0]?.updatedAt || items[0]?.createdAt || null
+  }
+}
+
+function AnalyticsKpi({ label, value, detail, tone = 'neutral' }) {
+  return (
+    <div className={`analytics-kpi ${tone}`}>
+      <span>{label}</span>
+      <strong>{value}</strong>
+      <small>{detail}</small>
+    </div>
+  )
+}
+
+function AnalyticsPanelHeader({ analytics }) {
+  return (
+    <div className="analytics-header">
+      <div>
+        <h1>Memory Analytics</h1>
+        <p>
+          {analytics.total} memories / {analytics.completed} complete / refreshed {formatDate(analytics.lastUpdatedAt)}
+        </p>
+      </div>
+      <div className="analytics-refresh-indicator">
+        <span aria-hidden="true" />
+        Live
+      </div>
+    </div>
+  )
+}
+
+function AnalyticsMetricBars({ metrics }) {
+  return (
+    <section className="analytics-panel analytics-metric-panel" aria-labelledby="analytics-metrics-title">
+      <div className="analytics-panel-heading">
+        <h2 id="analytics-metrics-title">Ranking Metrics</h2>
+        <span>Average score</span>
+      </div>
+      <div className="analytics-bars">
+        {metrics.map((metric) => (
+          <div key={metric.key} className="analytics-bar-row">
+            <div className="analytics-bar-topline">
+              <span>{metric.label}</span>
+              <strong>{metric.value === null ? '--' : formatMetric(metric.value)}</strong>
+            </div>
+            <div className={`analytics-bar-track ${metric.tone}`} aria-hidden="true">
+              <span style={{ width: `${metric.width}%` }} />
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+function AnalyticsClickableRow({ memory, className, children }) {
+  if (!memory.videoLink) {
+    return <div className={className}>{children}</div>
+  }
+
+  return (
+    <a href={memory.videoLink} target="_blank" rel="noreferrer" className={`${className} clickable`}>
+      {children}
+    </a>
+  )
+}
+
+function AnalyticsVideoList({ title, subtitle, items, valueLabel, emptyLabel }) {
+  return (
+    <section className="analytics-panel analytics-leaderboard" aria-labelledby={`analytics-${valueLabel}-title`}>
+      <div className="analytics-panel-heading">
+        <h2 id={`analytics-${valueLabel}-title`}>{title}</h2>
+        <span>{subtitle}</span>
+      </div>
+      <div className="analytics-video-list">
+        {items.length === 0 ? (
+          <div className="analytics-empty-row">{emptyLabel}</div>
+        ) : (
+          items.map(({ memory, score }, index) => (
+            <AnalyticsClickableRow key={memory.id} memory={memory} className="analytics-video-row">
+              <div className="analytics-rank">{index + 1}</div>
+              <div className="analytics-video-copy">
+                <div className="analytics-video-title">{getMemoryTitle(memory)}</div>
+                <div className="analytics-video-meta">
+                  {getCreator(memory)} / {getAgentLabel(memory)} / {formatDate(memory.createdAt)}
+                </div>
+                <div className="analytics-agent-tags">
+                  {getAgentTags(memory).map((tag) => (
+                    <em key={tag}>{tag}</em>
+                  ))}
+                </div>
+              </div>
+              <div className="analytics-video-score">
+                <strong>{formatMetric(score)}</strong>
+                <span>{valueLabel}</span>
+              </div>
+            </AnalyticsClickableRow>
+          ))
+        )}
+      </div>
+    </section>
+  )
+}
+
+function AnalyticsPlatformMix({ platforms }) {
+  return (
+    <section className="analytics-panel analytics-platform-panel" aria-labelledby="analytics-platform-title">
+      <div className="analytics-panel-heading">
+        <h2 id="analytics-platform-title">Platform Mix</h2>
+        <span>Captured memories</span>
+      </div>
+      <div className="analytics-platform-list">
+        {platforms.length === 0 ? (
+          <div className="analytics-empty-row">No platform data yet.</div>
+        ) : (
+          platforms.map((platform) => (
+            <div key={platform.key} className="analytics-platform-row">
+              <div className="analytics-platform-topline">
+                <span className={`memory-platform ${platform.key}`}>{platform.label}</span>
+                <strong>{platform.count}</strong>
+              </div>
+              <div className="analytics-share-track" aria-hidden="true">
+                <span style={{ width: `${clampPercent(platform.share)}%` }} />
+              </div>
+              <div className="analytics-row-foot">
+                <span>Score {platform.averageScore === null ? '--' : formatMetric(platform.averageScore)}</span>
+                <span>Similarity {platform.averageSimilarity === null ? '--' : formatMetric(platform.averageSimilarity)}</span>
+                <span>{platform.shots} shots</span>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </section>
+  )
+}
+
+function AnalyticsIdeaList({ ideas }) {
+  return (
+    <section className="analytics-panel analytics-idea-panel" aria-labelledby="analytics-ideas-title">
+      <div className="analytics-panel-heading">
+        <h2 id="analytics-ideas-title">Reusable Ideas</h2>
+        <span>Hooks and formats</span>
+      </div>
+      <div className="analytics-idea-list">
+        {ideas.length === 0 ? (
+          <div className="analytics-empty-row">Reusable hooks will appear once memories are analyzed.</div>
+        ) : (
+          ideas.map((memory) => (
+            <AnalyticsClickableRow key={memory.id} memory={memory} className="analytics-idea-row">
+              <div className="analytics-idea-copy">
+                <strong>{getPrimaryHook(memory)}</strong>
+                <span>{getReplicationIdea(memory)}</span>
+                <div className="analytics-agent-tags">
+                  {getAgentTags(memory).map((tag) => (
+                    <em key={tag}>{tag}</em>
+                  ))}
+                </div>
+              </div>
+            </AnalyticsClickableRow>
+          ))
+        )}
+      </div>
+    </section>
+  )
+}
+
+function AnalyticsAgentLeaderboard({ agents }) {
+  return (
+    <section className="analytics-panel analytics-agent-panel" aria-labelledby="analytics-agent-title">
+      <div className="analytics-panel-heading">
+        <h2 id="analytics-agent-title">Agent Leaderboard</h2>
+        <span>Best scouts</span>
+      </div>
+      <div className="analytics-agent-list">
+        {agents.length === 0 ? (
+          <div className="analytics-empty-row">Agents will rank once memories are analyzed.</div>
+        ) : (
+          agents.map((agent, index) => (
+            <div key={agent.key} className="analytics-agent-row">
+              <div className="analytics-rank">{index + 1}</div>
+              <div>
+                <strong>{agent.label}</strong>
+                <span>{agent.count} memories / {agent.completed} complete / {agent.shots} shots</span>
+                <div className="analytics-agent-tags">
+                  {agent.tags.map((tag) => (
+                    <em key={tag}>{tag}</em>
+                  ))}
+                </div>
+              </div>
+              <b>{agent.averageScore === null ? '--' : formatMetric(agent.averageScore)}</b>
+            </div>
+          ))
+        )}
+      </div>
+    </section>
+  )
+}
+
+function AnalyticsNicheMap({ niches }) {
+  return (
+    <section className="analytics-panel analytics-niche-panel" aria-labelledby="analytics-niche-title">
+      <div className="analytics-panel-heading">
+        <h2 id="analytics-niche-title">Niche Clusters</h2>
+        <span>Memory density</span>
+      </div>
+      <div className="analytics-niche-grid">
+        {niches.length === 0 ? (
+          <div className="analytics-empty-row">Analyzed niches will appear here.</div>
+        ) : (
+          niches.map((niche) => (
+            <div key={niche.label} className="analytics-niche-chip">
+              <strong>{niche.label}</strong>
+              <span>{niche.count} memories</span>
+              <div className="analytics-share-track" aria-hidden="true">
+                <span style={{ width: `${clampPercent((niche.averageSimilarity ?? niche.averageScore ?? 0) * 10)}%` }} />
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </section>
+  )
+}
+
+function AnalyticsTrend({ trend }) {
+  return (
+    <section className="analytics-panel analytics-trend-panel" aria-labelledby="analytics-trend-title">
+      <div className="analytics-panel-heading">
+        <h2 id="analytics-trend-title">Recent Memory Trend</h2>
+        <span>Score and similarity</span>
+      </div>
+      <div className="analytics-trend-chart">
+        {trend.length === 0 ? (
+          <div className="analytics-empty-row">No recent trend yet.</div>
+        ) : (
+          trend.map((item) => (
+            <div key={item.id} className="analytics-trend-column" title={item.title}>
+              <div className="analytics-trend-stack">
+                <span className="score" style={{ height: `${clampPercent((item.score ?? 0) * 10)}%` }} />
+                <span className="similarity" style={{ height: `${clampPercent((item.similarity ?? 0) * 10)}%` }} />
+              </div>
+              <small>{formatDate(item.createdAt).split(',')[0]}</small>
+            </div>
+          ))
+        )}
+      </div>
+    </section>
+  )
+}
+
+function AnalyticsPanel({ memories }) {
+  const analytics = useMemo(() => summarizeAnalytics(memories), [memories])
+
+  return (
+    <div className="analytics-dashboard">
+      <AnalyticsPanelHeader analytics={analytics} />
+
+      <div className="analytics-kpi-grid">
+        <AnalyticsKpi label="Memories" value={analytics.total} detail={`${analytics.totalShots} screenshots`} tone="navy" />
+        <AnalyticsKpi
+          label="Avg Score"
+          value={analytics.averageScore === null ? '--' : formatMetric(analytics.averageScore)}
+          detail={`${analytics.completed} analyzed`}
+          tone="amber"
+        />
+        <AnalyticsKpi
+          label="Similarity"
+          value={analytics.averageSimilarity === null ? '--' : formatMetric(analytics.averageSimilarity)}
+          detail="niche match"
+          tone="green"
+        />
+        <AnalyticsKpi
+          label="Replicable"
+          value={analytics.averageReplicability === null ? '--' : formatMetric(analytics.averageReplicability)}
+          detail="reuse potential"
+          tone="blue"
+        />
+      </div>
+
+      <div className="analytics-grid">
+        <AnalyticsMetricBars metrics={analytics.metricAverages} />
+        <AnalyticsVideoList
+          title="Best Videos"
+          subtitle="Overall ranking"
+          items={analytics.bestVideos}
+          valueLabel="score"
+          emptyLabel="No scored videos yet."
+        />
+        <AnalyticsVideoList
+          title="Most Similar"
+          subtitle="Closest to niche"
+          items={analytics.similarVideos}
+          valueLabel="match"
+          emptyLabel="No niche similarity scores yet."
+        />
+        <AnalyticsPlatformMix platforms={analytics.platformBuckets} />
+        <AnalyticsAgentLeaderboard agents={analytics.agentRows} />
+        <AnalyticsIdeaList ideas={analytics.ideaRows} />
+        <AnalyticsNicheMap niches={analytics.nicheRows} />
+        <AnalyticsTrend trend={analytics.recentTrend} />
+      </div>
     </div>
   )
 }
@@ -313,8 +870,58 @@ function NicheBox({ userNiche }) {
   )
 }
 
-export default function Library({ memories = [], userNiche = null }) {
+function ConfigurationPanel({ userNiche, llm, automation, busyAction, runAction }) {
+  const selectedModelKey = llm?.selectedModelKey
+  const llmModels = llm?.models ?? []
+  const likeSimilarVideosToNiche = Boolean(automation?.likeSimilarVideosToNiche)
+
+  return (
+    <div className="library-configuration">
+      <section className="configuration-box" aria-labelledby="library-config-title">
+        <div className="configuration-box-header">
+          <h2 id="library-config-title">Agent Configuration</h2>
+        </div>
+
+        <div className="configuration-grid">
+          <label className="configuration-field">
+            <span>LLM</span>
+            <select
+              value={selectedModelKey ?? ''}
+              disabled={busyAction !== null || llmModels.length === 0}
+              onChange={(event) => runAction('llm:model', () => window.electronAPI.setLlmModel(event.target.value))}
+            >
+              {llmModels.map((model) => (
+                <option key={model.key} value={model.key}>
+                  {model.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="configuration-checkbox">
+            <input
+              type="checkbox"
+              checked={likeSimilarVideosToNiche}
+              disabled={busyAction !== null}
+              onChange={(event) =>
+                runAction('automation:like-similar', () =>
+                  window.electronAPI.setLikeSimilarVideosToNiche(event.target.checked)
+                )
+              }
+            />
+            <span>Like Similar Videos to My Niche</span>
+          </label>
+        </div>
+      </section>
+
+      <NicheBox userNiche={userNiche} />
+    </div>
+  )
+}
+
+export default function Library({ memories = [], userNiche = null, llm = null, automation = null, busyAction, runAction }) {
   const [copyStateById, setCopyStateById] = useState({})
+  const [activeTab, setActiveTab] = useState('creation')
   const [viewMode, setViewMode] = useState('simple')
   const [searchQuery, setSearchQuery] = useState('')
   const sortedMemories = useMemo(() => memories ?? [], [memories])
@@ -364,178 +971,226 @@ export default function Library({ memories = [], userNiche = null }) {
 
   return (
     <section className="library">
-      <NicheBox userNiche={userNiche} />
-      {sortedMemories.length === 0 ? (
-        <div className="library-empty">
-          <div className="library-empty-icon" aria-hidden="true">LIB</div>
-          <h1>Library</h1>
-          <p>Agent memories will appear here after a scroller watches and captures a video.</p>
+      <div className="library-shell">
+        <div className="library-tabs" role="tablist" aria-label="Library sections">
+          {LIBRARY_TABS.map((tab) => (
+            <button
+              key={tab.key}
+              id={`library-tab-${tab.key}`}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab.key}
+              aria-controls={`library-panel-${tab.key}`}
+              className={activeTab === tab.key ? 'active' : ''}
+              onClick={() => setActiveTab(tab.key)}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
-      ) : (
-        <div className="memory-table-shell">
-          <div className="memory-table-header">
-            <div>
-              <h1>Memory Library</h1>
-              <p>{filteredMemories.length} of {libraryStats.total} captured videos</p>
-            </div>
-            <div className="memory-library-controls">
-              <input
-                className="memory-search ds-input"
-                type="search"
-                value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
-                placeholder="Search memories"
-              />
-              <div className="memory-view-toggle" aria-label="Library view">
-                <button
-                  type="button"
-                  className={viewMode === 'simple' ? 'active' : ''}
-                  onClick={() => setViewMode('simple')}
-                >
-                  Simple
-                </button>
-                <button
-                  type="button"
-                  className={viewMode === 'detailed' ? 'active' : ''}
-                  onClick={() => setViewMode('detailed')}
-                >
-                  Detailed
-                </button>
+
+        <div
+          id={`library-panel-${activeTab}`}
+          className="library-panel"
+          role="tabpanel"
+          aria-labelledby={`library-tab-${activeTab}`}
+        >
+          {activeTab === 'creation' ? <div className="library-blank-panel" aria-label="Creation" /> : null}
+          {activeTab === 'analytics' ? <AnalyticsPanel memories={sortedMemories} /> : null}
+          {activeTab === 'configuration' ? (
+            <ConfigurationPanel
+              userNiche={userNiche}
+              llm={llm}
+              automation={automation}
+              busyAction={busyAction}
+              runAction={runAction}
+            />
+          ) : null}
+          {activeTab === 'memories' ? (
+            sortedMemories.length === 0 ? (
+              <div className="library-empty">
+                <div className="library-empty-icon" aria-hidden="true">LIB</div>
+                <h1>Library</h1>
+                <p>Agent memories will appear here after a scroller watches and captures a video.</p>
               </div>
-            </div>
-          </div>
-
-          <div className="memory-stats" aria-label="Library statistics">
-            <div className="memory-stat">
-              <span>Complete</span>
-              <strong>{libraryStats.completed}</strong>
-            </div>
-            <div className="memory-stat">
-              <span>Average Score</span>
-              <strong>{libraryStats.averageScore === null ? '--' : formatMetric(libraryStats.averageScore)}</strong>
-            </div>
-            <div className="memory-stat">
-              <span>Screenshots</span>
-              <strong>{libraryStats.totalShots}</strong>
-            </div>
-          </div>
-
-          <div className={`memory-table-wrap ${viewMode}`}>
-            {filteredMemories.length === 0 ? (
-              <div className="memory-no-results">No memories match the current search.</div>
-            ) : viewMode === 'simple' ? (
-              <table className="memory-table memory-table-simple">
-                <thead>
-                  <tr>
-                    <th>Video</th>
-                    <th>Source</th>
-                    <th>Takeaway</th>
-                    <th>Scores</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredMemories.map((memory) => (
-                    <tr key={memory.id}>
-                      <td className="memory-video-cell">
-                        <div className="memory-title">{getMemoryTitle(memory)}</div>
-                        <div className="memory-subtitle">{getCreator(memory)} / {formatDuration(memory.videoDurationSeconds)}</div>
-                        {memory.videoLink ? (
-                          <a href={memory.videoLink} target="_blank" rel="noreferrer" className="memory-link">
-                            Open video
-                          </a>
-                        ) : null}
-                      </td>
-                      <td>
-                        <span className={`memory-platform ${memory.platformKey}`}>{getPlatformLabel(memory)}</span>
-                        <span className="memory-agent">Agent #{(memory.agentIndex ?? 0) + 1}</span>
-                        <span className="memory-date">{formatDate(memory.createdAt)}</span>
-                      </td>
-                      <td>
-                        <div className="memory-summary">{getSummary(memory)}</div>
-                        <div className="memory-niche">{getNiche(memory)}</div>
-                      </td>
-                      <td>
-                        <MemoryMetrics memory={memory} compact />
-                        <SimilarityMeter memory={memory} />
-                      </td>
-                      <td>
-                        <span className={`memory-status ${getStatusClass(memory.status)}`}>{getStatusLabel(memory.status)}</span>
-                        <span className="memory-shots">{memory.screenshotCount || 0} shots</span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
             ) : (
-              <table className="memory-table memory-table-detailed">
-                <thead>
-                  <tr>
-                    <th>Captured</th>
-                    <th>Agent</th>
-                    <th>Video</th>
-                    <th>Analysis</th>
-                    <th>Viral Notes</th>
-                    <th>Metrics</th>
-                    <th>Data</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredMemories.map((memory) => (
-                    <tr key={memory.id}>
-                      <td>
-                        <div className="memory-date-strong">{formatDate(memory.createdAt)}</div>
-                        <div className="memory-subtitle">Updated {formatDate(memory.updatedAt)}</div>
-                      </td>
-                      <td>
-                        <span className={`memory-platform ${memory.platformKey}`}>{getPlatformLabel(memory)}</span>
-                        <span className="memory-agent">Agent #{(memory.agentIndex ?? 0) + 1}</span>
-                        <span className={`memory-status ${getStatusClass(memory.status)}`}>{getStatusLabel(memory.status)}</span>
-                      </td>
-                      <td className="memory-video-cell">
-                        <div className="memory-title">{getMemoryTitle(memory)}</div>
-                        <div className="memory-subtitle">{getCreator(memory)} / {formatDuration(memory.videoDurationSeconds)}</div>
-                        <div className="memory-subtitle">{memory.screenshotCount || 0} screenshots</div>
-                        {memory.videoLink ? (
-                          <a href={memory.videoLink} target="_blank" rel="noreferrer" className="memory-link">
-                            Open video
-                          </a>
-                        ) : null}
-                      </td>
-                      <td>
-                        <div className="memory-summary">{getSummary(memory)}</div>
-                        <div className="memory-detail-tags">
-                          <span>{getNiche(memory)}</span>
-                          <span>{getTone(memory)}</span>
-                        </div>
-                      </td>
-                      <td>
-                        <div className="memory-note-label">Hook</div>
-                        <div className="memory-note">{getPrimaryHook(memory)}</div>
-                        <div className="memory-note-label">Reuse</div>
-                        <div className="memory-note">{getReplicationIdea(memory)}</div>
-                      </td>
-                      <td>
-                        <MemoryMetrics memory={memory} />
-                        <SimilarityMeter memory={memory} />
-                      </td>
-                      <td>
-                        <button type="button" className="memory-copy" onClick={() => copyMemory(memory)}>
-                          {copyStateById[memory.id] || 'Copy JSON'}
-                        </button>
-                        <details className="memory-details">
-                          <summary>Raw details</summary>
-                          <pre>{JSON.stringify(memory.commentary || memory.videoData || memory.error, null, 2)}</pre>
-                        </details>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
+              <div className="memory-table-shell">
+                <div className="memory-table-header">
+                  <div>
+                    <h1>Memory Library</h1>
+                    <p>{filteredMemories.length} of {libraryStats.total} captured videos</p>
+                  </div>
+                  <div className="memory-library-controls">
+                    <input
+                      className="memory-search ds-input"
+                      type="search"
+                      value={searchQuery}
+                      onChange={(event) => setSearchQuery(event.target.value)}
+                      placeholder="Search memories"
+                    />
+                    <div className="memory-view-toggle" aria-label="Library view">
+                      <button
+                        type="button"
+                        className={viewMode === 'simple' ? 'active' : ''}
+                        onClick={() => setViewMode('simple')}
+                      >
+                        Simple
+                      </button>
+                      <button
+                        type="button"
+                        className={viewMode === 'detailed' ? 'active' : ''}
+                        onClick={() => setViewMode('detailed')}
+                      >
+                        Detailed
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="memory-stats" aria-label="Library statistics">
+                  <div className="memory-stat">
+                    <span>Complete</span>
+                    <strong>{libraryStats.completed}</strong>
+                  </div>
+                  <div className="memory-stat">
+                    <span>Average Score</span>
+                    <strong>{libraryStats.averageScore === null ? '--' : formatMetric(libraryStats.averageScore)}</strong>
+                  </div>
+                  <div className="memory-stat">
+                    <span>Screenshots</span>
+                    <strong>{libraryStats.totalShots}</strong>
+                  </div>
+                </div>
+
+                <div className={`memory-table-wrap ${viewMode}`}>
+                  {filteredMemories.length === 0 ? (
+                    <div className="memory-no-results">No memories match the current search.</div>
+                  ) : viewMode === 'simple' ? (
+                    <table className="memory-table memory-table-simple">
+                      <thead>
+                        <tr>
+                          <th>Video</th>
+                          <th>Source</th>
+                          <th>Takeaway</th>
+                          <th>Scores</th>
+                          <th>Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredMemories.map((memory) => (
+                          <tr key={memory.id}>
+                            <td className="memory-video-cell">
+                              <div className="memory-title">{getMemoryTitle(memory)}</div>
+                              <div className="memory-subtitle">{getCreator(memory)} / {formatDuration(memory.videoDurationSeconds)}</div>
+                              {memory.videoLink ? (
+                                <a href={memory.videoLink} target="_blank" rel="noreferrer" className="memory-link">
+                                  Open video
+                                </a>
+                              ) : null}
+                            </td>
+                            <td>
+                              <span className={`memory-platform ${memory.platformKey}`}>{getPlatformLabel(memory)}</span>
+                              <span className="memory-agent">{getAgentLabel(memory)}</span>
+                              <span className="memory-date">{formatDate(memory.createdAt)}</span>
+                              <div className="memory-agent-tags">
+                                {getAgentTags(memory).map((tag) => (
+                                  <span key={tag}>{tag}</span>
+                                ))}
+                              </div>
+                            </td>
+                            <td>
+                              <div className="memory-summary">{getSummary(memory)}</div>
+                              <div className="memory-niche">{getNiche(memory)}</div>
+                            </td>
+                            <td>
+                              <MemoryMetrics memory={memory} compact />
+                              <SimilarityMeter memory={memory} />
+                            </td>
+                            <td>
+                              <span className={`memory-status ${getStatusClass(memory.status)}`}>{getStatusLabel(memory.status)}</span>
+                              <span className="memory-shots">{memory.screenshotCount || 0} shots</span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ) : (
+                    <table className="memory-table memory-table-detailed">
+                      <thead>
+                        <tr>
+                          <th>Captured</th>
+                          <th>Agent</th>
+                          <th>Video</th>
+                          <th>Analysis</th>
+                          <th>Viral Notes</th>
+                          <th>Metrics</th>
+                          <th>Data</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredMemories.map((memory) => (
+                          <tr key={memory.id}>
+                            <td>
+                              <div className="memory-date-strong">{formatDate(memory.createdAt)}</div>
+                              <div className="memory-subtitle">Updated {formatDate(memory.updatedAt)}</div>
+                            </td>
+                            <td>
+                              <span className={`memory-platform ${memory.platformKey}`}>{getPlatformLabel(memory)}</span>
+                              <span className="memory-agent">{getAgentLabel(memory)}</span>
+                              <span className={`memory-status ${getStatusClass(memory.status)}`}>{getStatusLabel(memory.status)}</span>
+                              <div className="memory-agent-tags">
+                                {getAgentTags(memory).map((tag) => (
+                                  <span key={tag}>{tag}</span>
+                                ))}
+                              </div>
+                            </td>
+                            <td className="memory-video-cell">
+                              <div className="memory-title">{getMemoryTitle(memory)}</div>
+                              <div className="memory-subtitle">{getCreator(memory)} / {formatDuration(memory.videoDurationSeconds)}</div>
+                              <div className="memory-subtitle">{memory.screenshotCount || 0} screenshots</div>
+                              {memory.videoLink ? (
+                                <a href={memory.videoLink} target="_blank" rel="noreferrer" className="memory-link">
+                                  Open video
+                                </a>
+                              ) : null}
+                            </td>
+                            <td>
+                              <div className="memory-summary">{getSummary(memory)}</div>
+                              <div className="memory-detail-tags">
+                                <span>{getNiche(memory)}</span>
+                                <span>{getTone(memory)}</span>
+                              </div>
+                            </td>
+                            <td>
+                              <div className="memory-note-label">Hook</div>
+                              <div className="memory-note">{getPrimaryHook(memory)}</div>
+                              <div className="memory-note-label">Reuse</div>
+                              <div className="memory-note">{getReplicationIdea(memory)}</div>
+                            </td>
+                            <td>
+                              <MemoryMetrics memory={memory} />
+                              <SimilarityMeter memory={memory} />
+                            </td>
+                            <td>
+                              <button type="button" className="memory-copy" onClick={() => copyMemory(memory)}>
+                                {copyStateById[memory.id] || 'Copy JSON'}
+                              </button>
+                              <details className="memory-details">
+                                <summary>Raw details</summary>
+                                <pre>{JSON.stringify(memory.commentary || memory.videoData || memory.error, null, 2)}</pre>
+                              </details>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              </div>
+            )
+          ) : null}
         </div>
-      )}
+      </div>
     </section>
   )
 }

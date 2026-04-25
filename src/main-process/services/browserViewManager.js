@@ -2,7 +2,7 @@ import { BrowserView, BrowserWindow, session } from 'electron'
 import { createAgentIdentity } from '../config/agentIdentity.js'
 import { AGENT_MEMORY, getDefaultScreenshotCount } from '../config/agentMemory.js'
 import { MOBILE_USER_AGENT, PLATFORM_ORDER, PLATFORMS, getPlatform } from '../config/platforms.js'
-import { AUTO_SCROLL_INTERVAL_MS, WARMUP_VISIBLE_MS } from '../config/ui.js'
+import { AUTO_SCROLL_INTERVAL_MS, LIKE_BEFORE_SCROLL_DELAY_MS, WARMUP_VISIBLE_MS } from '../config/ui.js'
 import { getLoginViewBounds, getScreenLayoutItems } from '../view/layout.js'
 import { createScreenshotContactSheet } from './screenshotContactSheet.js'
 import { getPlatformKeyFromInput } from './shortcuts.js'
@@ -27,6 +27,7 @@ export class BrowserViewManager {
     this.llmModelStore = llmModelStore
     this.nicheStore = nicheStore
     this.geminiNicheClient = geminiNicheClient
+    this.likeSimilarVideosToNiche = false
     this.activeLoginPlatform = null
     this.loginView = null
     this.screenViews = []
@@ -83,6 +84,10 @@ export class BrowserViewManager {
       aiDebugRequests: this.aiDebugStore ? this.aiDebugStore.listRequests() : [],
       llm: this.llmModelStore?.getSnapshot() ?? null,
       userNiche: this.nicheStore?.getSnapshot() ?? null,
+      automation: {
+        likeSimilarVideosToNiche: this.likeSimilarVideosToNiche,
+        nicheLikeSimilarityThreshold: NICHE_LIKE_SIMILARITY_THRESHOLD
+      },
       totalScreens: this.screenViews.length
     }
   }
@@ -225,7 +230,9 @@ export class BrowserViewManager {
 
   scrollAllViews() {
     for (const screenView of this.screenViews) {
-      this.scrollScreenView(screenView)
+      this.advanceScreenView(screenView, { shouldLike: false }).catch((error) => {
+        console.warn(`Failed to advance screen ${screenView.id}:`, error)
+      })
     }
 
     setTimeout(() => {
@@ -255,6 +262,36 @@ export class BrowserViewManager {
     }, 3_500)
 
     return true
+  }
+
+  async advanceScreenView(screenView, { shouldLike = false } = {}) {
+    if (!this.screenViews.includes(screenView) || screenView.view.webContents.isDestroyed()) {
+      return false
+    }
+
+    if (screenView.warmingUp || screenView.isPaused) {
+      return false
+    }
+
+    if (shouldLike) {
+      await this.likeCurrentVideoForScreen(screenView).catch((error) => {
+        console.warn(`Failed to like current video on screen ${screenView.id}:`, error)
+      })
+    }
+
+    if (screenView.isPaused || screenView.view.webContents.isDestroyed()) {
+      return false
+    }
+
+    if (shouldLike) {
+      await delay(LIKE_BEFORE_SCROLL_DELAY_MS)
+    }
+
+    if (screenView.isPaused || screenView.view.webContents.isDestroyed()) {
+      return false
+    }
+
+    return this.scrollScreenView(screenView)
   }
 
   scheduleNextScroll(screenView, delayMs = AUTO_SCROLL_INTERVAL_MS) {
@@ -384,6 +421,13 @@ export class BrowserViewManager {
     return this.getAppState()
   }
 
+  setLikeSimilarVideosToNiche(enabled) {
+    this.likeSimilarVideosToNiche = Boolean(enabled)
+    this.broadcastState()
+
+    return this.getAppState()
+  }
+
   async generateUserNiche(payload) {
     if (!this.geminiNicheClient || !this.nicheStore) {
       throw new Error('Niche analysis is not available.')
@@ -413,18 +457,26 @@ export class BrowserViewManager {
       return false
     }
 
-    await this.captureMemoryForScreen(screenView).catch((error) => {
+    let memory = null
+
+    memory = await this.captureMemoryForScreen(screenView, {
+      awaitAnalysis: this.likeSimilarVideosToNiche
+    }).catch((error) => {
       screenView.memoryStatus = 'error'
       screenView.memoryError = error.message
       this.broadcastState()
       console.warn(`Failed to capture memory for screen ${screenView.id}:`, error)
+
+      return null
     })
 
     if (screenView.isPaused) {
       return false
     }
 
-    return this.scrollScreenView(screenView)
+    return this.advanceScreenView(screenView, {
+      shouldLike: this.shouldLikeMemory(memory)
+    })
   }
 
   async captureMemoryForScreen(screenView, options = {}) {
@@ -452,6 +504,7 @@ export class BrowserViewManager {
       await this.refreshVideoDataForScreen(screenView, false)
 
       const videoData = screenView.videoData ?? { platform: platformKey }
+      const memoryVideoData = limitVideoDataDescriptionsForMemory(videoData)
       const videoKey = getVideoMemoryKey({ platformKey, videoData })
 
       if (!options.force && screenView.lastCapturedVideoKey === videoKey) {
@@ -475,14 +528,22 @@ export class BrowserViewManager {
       const memory = this.memoryStore.insertMemory({
         screenId: screenView.id,
         agentIndex: this.screenViews.indexOf(screenView),
+        agentName: screenView.agentName,
+        agentNumber: screenView.agentNumber,
+        agentHandle: screenView.agentHandle,
+        agentTags: [
+          screenView.agentHandle,
+          PLATFORMS[platformKey]?.label ?? platformKey,
+          PLATFORMS[platformKey]?.screenLabel ?? 'Feed'
+        ].filter(Boolean),
         platformKey,
         platformLabel: PLATFORMS[platformKey]?.label ?? platformKey,
         videoKey,
-        videoLink: videoData?.link ?? videoData?.canonicalUrl ?? videoData?.pageUrl ?? null,
-        videoTitle: videoData?.title ?? videoData?.caption ?? null,
-        videoUsername: videoData?.username ?? null,
-        videoDurationSeconds: Number.isFinite(videoData?.durationSeconds) ? videoData.durationSeconds : null,
-        videoData,
+        videoLink: memoryVideoData?.link ?? memoryVideoData?.canonicalUrl ?? memoryVideoData?.pageUrl ?? null,
+        videoTitle: memoryVideoData?.title ?? memoryVideoData?.caption ?? memoryVideoData?.description ?? null,
+        videoUsername: memoryVideoData?.username ?? null,
+        videoDurationSeconds: Number.isFinite(memoryVideoData?.durationSeconds) ? memoryVideoData.durationSeconds : null,
+        videoData: memoryVideoData,
         screenshotCount: screenshots.length,
         screenshotSheetPath,
         providerKey: this.videoAnalysisProvider?.key ?? null,
@@ -495,12 +556,27 @@ export class BrowserViewManager {
       this.broadcastState()
 
       if (this.videoAnalysisProvider) {
-        this.analyzeMemoryInBackground(memory, {
+        const analysisInput = {
           videoData,
           screenshotSheetPath,
           screenshotCount: screenshots.length,
           userNiche: this.nicheStore?.getSnapshot() ?? null
-        })
+        }
+
+        if (options.awaitAnalysis) {
+          try {
+            return await this.analyzeMemoryForScreen(screenView, memory, analysisInput)
+          } catch (error) {
+            this.memoryStore.updateMemory(memory.id, {
+              status: 'analysis_failed',
+              error: error.message
+            })
+
+            throw error
+          }
+        }
+
+        this.analyzeMemoryInBackground(memory, analysisInput)
       }
 
       return memory
@@ -513,18 +589,31 @@ export class BrowserViewManager {
     }
   }
 
+  async analyzeMemoryForScreen(screenView, memory, analysisInput) {
+    const analysis = await this.videoAnalysisProvider.analyzeVideo(analysisInput)
+    const updatedMemory = this.memoryStore.updateMemory(memory.id, {
+      commentary: analysis.commentary,
+      commentaryText: analysis.commentaryText,
+      providerKey: analysis.providerKey,
+      providerResponse: analysis.providerResponse,
+      status: 'complete',
+      error: null
+    })
+
+    if (screenView?.memoryStatus === 'analyzing') {
+      screenView.memoryStatus = 'watching'
+    }
+
+    this.broadcastState()
+
+    return updatedMemory
+  }
+
   async analyzeMemoryInBackground(memory, analysisInput) {
     try {
-      const analysis = await this.videoAnalysisProvider.analyzeVideo(analysisInput)
+      const screenView = this.screenViews.find((candidate) => candidate.id === memory.screenId)
 
-      this.memoryStore.updateMemory(memory.id, {
-        commentary: analysis.commentary,
-        commentaryText: analysis.commentaryText,
-        providerKey: analysis.providerKey,
-        providerResponse: analysis.providerResponse,
-        status: 'complete',
-        error: null
-      })
+      await this.analyzeMemoryForScreen(screenView, memory, analysisInput)
     } catch (error) {
       this.memoryStore.updateMemory(memory.id, {
         status: 'analysis_failed',
@@ -540,6 +629,16 @@ export class BrowserViewManager {
 
       this.broadcastState()
     }
+  }
+
+  shouldLikeMemory(memory) {
+    if (!this.likeSimilarVideosToNiche || !memory) {
+      return false
+    }
+
+    const score = Number(memory.commentary?.niche_similarity?.score ?? memory.commentary?.nicheSimilarity?.score)
+
+    return Number.isFinite(score) && score >= NICHE_LIKE_SIMILARITY_THRESHOLD
   }
 
   async captureScreenshotsUntilMediaEnds(screenView, screenshotCount) {
@@ -846,6 +945,90 @@ export class BrowserViewManager {
     }
   }
 
+  async likeCurrentVideoForScreen(screenView) {
+    const { platformKey, view } = screenView
+    const { webContents } = view
+
+    if (webContents.isDestroyed()) {
+      return { found: false, liked: false, reason: 'destroyed' }
+    }
+
+    this.keepViewActive(view)
+    webContents.focus()
+
+    const target = await webContents.executeJavaScript(getLikeButtonLocatorScript(platformKey), true)
+
+    if (!target?.found || target.alreadyLiked) {
+      return target
+    }
+
+    await this.dispatchNativeMouseClick(webContents, { x: target.x, y: target.y })
+    await delay(350)
+
+    let verification = await webContents
+      .executeJavaScript(getLikeButtonLocatorScript(platformKey), true)
+      .catch((error) => ({ found: false, error: error.message }))
+
+    if (platformKey === 'youtube' && !verification?.alreadyLiked) {
+      webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' })
+      webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' })
+      await delay(350)
+
+      verification = await webContents
+        .executeJavaScript(getLikeButtonLocatorScript(platformKey), true)
+        .catch((error) => ({ found: false, error: error.message }))
+    }
+
+    if (!verification?.alreadyLiked) {
+      await webContents.executeJavaScript(getLikeButtonActivatorScript(platformKey), true).catch(() => null)
+      await delay(350)
+
+      verification = await webContents
+        .executeJavaScript(getLikeButtonLocatorScript(platformKey), true)
+        .catch((error) => ({ found: false, error: error.message }))
+    }
+
+    return {
+      ...target,
+      clicked: true,
+      verifiedLiked: Boolean(verification?.alreadyLiked),
+      verification
+    }
+  }
+
+  async dispatchNativeMouseClick(webContents, { x, y }) {
+    const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))
+
+    if (!webContents.debugger.isAttached()) {
+      webContents.debugger.attach('1.3')
+    }
+
+    await webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x,
+      y,
+      button: 'none'
+    })
+    await delay(60)
+    await webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+      type: 'mousePressed',
+      x,
+      y,
+      button: 'left',
+      buttons: 1,
+      clickCount: 1
+    })
+    await delay(90)
+    await webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+      type: 'mouseReleased',
+      x,
+      y,
+      button: 'left',
+      buttons: 0,
+      clickCount: 1
+    })
+  }
+
   async dispatchNativeMouseSwipe(webContents, { x, startY, endY }) {
     const steps = 26
     const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))
@@ -1060,6 +1243,8 @@ export class BrowserViewManager {
 
 const WARMUP_WINDOW_WIDTH = 360
 const WARMUP_WINDOW_HEIGHT = 640
+const NICHE_LIKE_SIMILARITY_THRESHOLD = 6
+const MEMORY_VIDEO_DESCRIPTION_CHAR_LIMIT = 128
 
 const KEEP_VISIBLE_SCRIPT = `(${(() => {
   try {
@@ -1140,6 +1325,32 @@ function normalizeScreenshotCount(value) {
   return Math.min(AGENT_MEMORY.maxScreenshotCount, Math.max(AGENT_MEMORY.minScreenshotCount, parsed))
 }
 
+function limitVideoDataDescriptionsForMemory(videoData) {
+  if (!videoData || typeof videoData !== 'object') {
+    return videoData
+  }
+
+  const limitedVideoData = { ...videoData }
+
+  for (const field of ['caption', 'description', 'title']) {
+    if (Object.prototype.hasOwnProperty.call(limitedVideoData, field)) {
+      limitedVideoData[field] = limitMemoryVideoDescription(limitedVideoData[field])
+    }
+  }
+
+  return limitedVideoData
+}
+
+function limitMemoryVideoDescription(value) {
+  if (typeof value !== 'string') {
+    return value
+  }
+
+  return value.length > MEMORY_VIDEO_DESCRIPTION_CHAR_LIMIT
+    ? value.slice(0, MEMORY_VIDEO_DESCRIPTION_CHAR_LIMIT)
+    : value
+}
+
 function getCaptureWatchMs(playbackState) {
   const duration = Number(playbackState?.duration)
   const currentTime = Number(playbackState?.currentTime)
@@ -1177,6 +1388,18 @@ function getSwipeToNextScript({ x, startY, endY, deltaY }) {
 
 function getSwipeVisualizerScript({ x, startY, endY }) {
   return `(${showSwipeVisualizer.toString()})(${JSON.stringify({ x, startY, endY })})`
+}
+
+function getLikeButtonLocatorScript(platformKey) {
+  return `(${findCurrentLikeButton.toString()})(${JSON.stringify({ platformKey })})`
+}
+
+function getLikeButtonActivatorScript(platformKey) {
+  return `(() => {
+    const findCurrentLikeButton = ${findCurrentLikeButton.toString()}
+
+    return (${activateCurrentLikeButton.toString()})(${JSON.stringify({ platformKey })})
+  })()`
 }
 
 function getAgentPlaybackScript({ paused }) {
@@ -1295,6 +1518,254 @@ function showSwipeVisualizer({ x, startY, endY }) {
   }, 1_400)
 
   return true
+}
+
+function findCurrentLikeButton({ platformKey }) {
+  function cleanText(value) {
+    return String(value ?? '')
+      .replace(/\s+/g, ' ')
+      .trim()
+  }
+
+  function visibleRect(element) {
+    if (!element?.getBoundingClientRect) {
+      return null
+    }
+
+    const rect = element.getBoundingClientRect()
+    const left = Math.max(0, rect.left)
+    const right = Math.min(window.innerWidth, rect.right)
+    const top = Math.max(0, rect.top)
+    const bottom = Math.min(window.innerHeight, rect.bottom)
+    const width = Math.max(0, right - left)
+    const height = Math.max(0, bottom - top)
+
+    if (width <= 0 || height <= 0) {
+      return null
+    }
+
+    return {
+      left,
+      top,
+      right,
+      bottom,
+      width,
+      height,
+      area: width * height,
+      x: Math.round(left + width / 2),
+      y: Math.round(top + height / 2)
+    }
+  }
+
+  function visibleScore(element) {
+    return visibleRect(element)?.area ?? 0
+  }
+
+  function getVisibleVideo() {
+    return [...document.querySelectorAll('video')]
+      .map((video) => ({ video, score: visibleScore(video) }))
+      .filter(({ score }) => score > 0)
+      .sort((a, b) => b.score - a.score)[0]?.video ?? document.querySelector('video')
+  }
+
+  function getCurrentContainer() {
+    const video = getVisibleVideo()
+
+    if (platformKey === 'youtube') {
+      return (
+        video?.closest('ytd-reel-video-renderer, ytd-shorts, ytd-watch-flexy') ??
+        [...document.querySelectorAll('ytd-reel-video-renderer')]
+          .map((element) => ({ element, score: visibleScore(element) }))
+          .sort((a, b) => b.score - a.score)[0]?.element ??
+        document.querySelector('ytd-reel-video-renderer[is-active]') ??
+        document
+      )
+    }
+
+    if (platformKey === 'instagram') {
+      return video?.closest('article, main, section') ?? document.querySelector('article, main') ?? document
+    }
+
+    return video?.parentElement ?? document
+  }
+
+  function getElementLabel(element) {
+    const labelledChildren = element.querySelectorAll ? [...element.querySelectorAll('[aria-label], [title]')] : []
+    const values = [
+      element.getAttribute?.('aria-label'),
+      element.getAttribute?.('title'),
+      element.getAttribute?.('aria-pressed'),
+      element.textContent,
+      ...labelledChildren.map((child) =>
+        `${child.getAttribute('aria-label') ?? ''} ${child.getAttribute('title') ?? ''}`
+      )
+    ]
+
+    return cleanText(values.filter(Boolean).join(' '))
+  }
+
+  function getClickableElement(element) {
+    return (
+      element.closest?.('button, [role="button"]') ??
+      element.querySelector?.('button, [role="button"]') ??
+      element.closest?.('yt-button-shape, ytd-toggle-button-renderer, like-button-view-model') ??
+      element
+    )
+  }
+
+  function getCandidates(root) {
+    const candidates = new Set()
+    const scopes = [root, document].filter(Boolean)
+
+    for (const scope of scopes) {
+      const elements = scope.querySelectorAll?.(
+        [
+          'button',
+          '[role="button"]',
+          'yt-button-shape',
+          'ytd-toggle-button-renderer',
+          'like-button-view-model',
+          '[aria-label*="Like" i]',
+          '[aria-label*="Unlike" i]',
+          'svg[aria-label*="Like" i]',
+          'svg[aria-label*="Unlike" i]'
+        ].join(',')
+      )
+
+      for (const element of elements ?? []) {
+        candidates.add(getClickableElement(element))
+      }
+    }
+
+    return [...candidates]
+      .map((element) => ({ element, rect: visibleRect(element), label: getElementLabel(element) }))
+      .filter(({ rect, label }) => rect && label)
+      .sort((a, b) => b.rect.area - a.rect.area)
+  }
+
+  function classifyCandidate(element, label) {
+    const normalized = label.toLowerCase()
+    const ariaPressed = cleanText(element.getAttribute?.('aria-pressed')).toLowerCase()
+    const descendantLikeIcon = element.querySelector?.('svg[aria-label="Like"], [aria-label="Like"]')
+    const descendantUnlikeIcon = element.querySelector?.('svg[aria-label="Unlike"], [aria-label="Unlike"]')
+    const mentionsDislike = /\bdislike\b/.test(normalized)
+    const mentionsUnlike = /\bunlike\b/.test(normalized)
+    const mentionsLiked = /\bliked\b/.test(normalized)
+    const mentionsLike = /\blikes?\b/.test(normalized) || mentionsLiked || Boolean(descendantLikeIcon || descendantUnlikeIcon)
+
+    if (!mentionsLike || mentionsDislike) {
+      return null
+    }
+
+    if (mentionsUnlike || mentionsLiked || ariaPressed === 'true' || descendantUnlikeIcon) {
+      return 'alreadyLiked'
+    }
+
+    return 'like'
+  }
+
+  const container = getCurrentContainer()
+  const candidates = getCandidates(container)
+
+  for (const { element, rect, label } of candidates) {
+    const state = classifyCandidate(element, label)
+
+    if (!state) {
+      continue
+    }
+
+    return {
+      found: true,
+      alreadyLiked: state === 'alreadyLiked',
+      platformKey,
+      label,
+      x: rect.x,
+      y: rect.y,
+      width: Math.round(rect.width),
+      height: Math.round(rect.height)
+    }
+  }
+
+  return {
+    found: false,
+    alreadyLiked: false,
+    platformKey,
+    container: container === document ? 'document' : cleanText(container.tagName || container.nodeName),
+    labels: candidates.slice(0, 12).map(({ label }) => label)
+  }
+}
+
+function activateCurrentLikeButton({ platformKey }) {
+  const target = findCurrentLikeButton({ platformKey })
+
+  if (!target?.found || target.alreadyLiked) {
+    return target
+  }
+
+  const element = document.elementFromPoint(target.x, target.y)
+  const clickable =
+    element?.closest?.('button, [role="button"]') ??
+    element?.querySelector?.('button, [role="button"]') ??
+    element?.closest?.('yt-button-shape, ytd-toggle-button-renderer, like-button-view-model') ??
+    element
+
+  if (!clickable) {
+    return { ...target, activated: false, reason: 'No clickable element at like coordinates.' }
+  }
+
+  if (typeof PointerEvent === 'function') {
+    clickable.dispatchEvent?.(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        pointerId: Date.now(),
+        pointerType: 'mouse',
+        isPrimary: true,
+        buttons: 1,
+        clientX: target.x,
+        clientY: target.y
+      })
+    )
+  }
+  clickable.dispatchEvent?.(
+    new MouseEvent('mousedown', {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      buttons: 1,
+      clientX: target.x,
+      clientY: target.y
+    })
+  )
+  if (typeof PointerEvent === 'function') {
+    clickable.dispatchEvent?.(
+      new PointerEvent('pointerup', {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        pointerId: Date.now(),
+        pointerType: 'mouse',
+        isPrimary: true,
+        buttons: 0,
+        clientX: target.x,
+        clientY: target.y
+      })
+    )
+  }
+  clickable.dispatchEvent?.(
+    new MouseEvent('mouseup', {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      buttons: 0,
+      clientX: target.x,
+      clientY: target.y
+    })
+  )
+  clickable.click?.()
+
+  return { ...target, activated: true }
 }
 
 function dispatchSwipeToNext({ x, startY, endY, deltaY }) {

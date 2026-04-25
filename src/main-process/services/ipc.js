@@ -13,6 +13,9 @@ export function registerIpcHandlers(ipcMain, browserViewManager, wiroGrokClient,
     browserViewManager.analyzeScreenMemory(screenId, options)
   )
   ipcMain.handle('set-llm-model', (_event, modelKey) => browserViewManager.setLlmModel(modelKey))
+  ipcMain.handle('set-like-similar-videos-to-niche', (_event, enabled) =>
+    browserViewManager.setLikeSimilarVideosToNiche(enabled)
+  )
   ipcMain.handle('generate-user-niche', (_event, payload) => browserViewManager.generateUserNiche(payload))
   ipcMain.handle('clear-user-niche', () => browserViewManager.clearUserNiche())
   ipcMain.handle('wiro-run-text', (_event, prompt, options) => wiroGrokClient.runText(prompt, options))

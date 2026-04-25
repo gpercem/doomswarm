@@ -315,7 +315,7 @@ function normalizeTaskDetailReference(taskReference) {
   }
 
   if (taskReference.socketaccesstoken) {
-    return { tasktoken: String(taskReference.socketaccesstoken) }
+    return { socketaccesstoken: String(taskReference.socketaccesstoken) }
   }
 
   throw new Error('A taskid, tasktoken, or socketaccesstoken is required.')

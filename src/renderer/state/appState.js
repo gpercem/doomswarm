@@ -7,6 +7,10 @@ export const INITIAL_APP_STATE = {
   screens: [],
   memories: [],
   aiDebugRequests: [],
+  automation: {
+    likeSimilarVideosToNiche: false,
+    nicheLikeSimilarityThreshold: 6
+  },
   userNiche: {
     sourceType: null,
     input: '',
