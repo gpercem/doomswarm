@@ -494,98 +494,34 @@ function showSwipeVisualizer({ x, startY, endY }) {
   }
 
   const layer = document.createElement('div')
-  const glow = document.createElement('div')
-  const line = document.createElement('div')
-  const dot = document.createElement('div')
-  const arrow = document.createElement('div')
-  const label = document.createElement('div')
-  const distance = Math.abs(startY - endY)
-  const top = Math.min(startY, endY)
-  const direction = endY < startY ? 'up' : 'down'
+  const thumb = document.createElement('div')
 
   layer.id = '__doomswarm_swipe_visualizer'
   layer.style.cssText = [
     'position:fixed',
     'inset:0',
     'z-index:2147483647',
-    'pointer-events:none',
-    'font:700 11px/1.2 system-ui,-apple-system,BlinkMacSystemFont,sans-serif',
-    'color:rgba(255,255,255,.88)'
+    'pointer-events:none'
   ].join(';')
 
-  glow.style.cssText = [
+  thumb.style.cssText = [
     'position:absolute',
-    `left:${x - 44}px`,
-    `top:${top - 18}px`,
-    'width:88px',
-    `height:${distance + 36}px`,
-    'border-radius:999px',
-    'background:radial-gradient(ellipse at center,rgba(255,255,255,.24),rgba(255,255,255,.06) 48%,rgba(255,255,255,0) 72%)',
-    'filter:blur(1px)',
-    'opacity:.85'
-  ].join(';')
-
-  line.style.cssText = [
-    'position:absolute',
-    `left:${x - 3}px`,
-    `top:${top}px`,
-    'width:6px',
-    `height:${distance}px`,
-    'border-radius:999px',
-    'background:linear-gradient(180deg,rgba(255,255,255,.18),rgba(255,255,255,.62),rgba(255,255,255,.18))',
-    'box-shadow:0 0 18px rgba(255,255,255,.45),0 6px 20px rgba(0,0,0,.22)',
-    'overflow:hidden'
-  ].join(';')
-
-  dot.style.cssText = [
-    'position:absolute',
-    `left:${x - 18}px`,
-    `top:${startY - 18}px`,
-    'width:36px',
-    'height:36px',
+    `left:${x - 24}px`,
+    `top:${startY - 24}px`,
+    'width:48px',
+    'height:48px',
     'border-radius:999px',
     'background:rgba(255,255,255,.48)',
-    'border:1px solid rgba(255,255,255,.72)',
-    'backdrop-filter:blur(10px) saturate(140%)',
-    '-webkit-backdrop-filter:blur(10px) saturate(140%)',
-    'box-shadow:0 0 0 8px rgba(255,255,255,.12),0 14px 34px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.7)',
-    'transition:transform 820ms cubic-bezier(.45,0,.2,1),opacity 240ms ease'
+    'box-shadow:0 0 0 12px rgba(255,255,255,.14),0 16px 38px rgba(0,0,0,.22)',
+    'backdrop-filter:blur(8px)',
+    '-webkit-backdrop-filter:blur(8px)',
+    'transition:transform 820ms cubic-bezier(.45,0,.2,1),opacity 180ms ease'
   ].join(';')
 
-  arrow.textContent = direction === 'up' ? '↑' : '↓'
-  arrow.style.cssText = [
-    'position:absolute',
-    'inset:0',
-    'display:grid',
-    'place-items:center',
-    'font:800 20px/1 system-ui,-apple-system,BlinkMacSystemFont,sans-serif',
-    'color:rgba(255,255,255,.94)',
-    'text-shadow:0 1px 8px rgba(0,0,0,.28)'
-  ].join(';')
-
-  label.textContent = `Swipe ${Math.round(distance)}px`
-  label.style.cssText = [
-    'position:absolute',
-    `left:${Math.min(window.innerWidth - 128, x + 24)}px`,
-    `top:${Math.max(8, endY)}px`,
-    'padding:7px 10px',
-    'border:1px solid rgba(255,255,255,.42)',
-    'border-radius:999px',
-    'background:rgba(255,255,255,.22)',
-    'backdrop-filter:blur(12px) saturate(140%)',
-    '-webkit-backdrop-filter:blur(12px) saturate(140%)',
-    'box-shadow:0 10px 28px rgba(0,0,0,.22),inset 0 1px 0 rgba(255,255,255,.5)',
-    'white-space:nowrap',
-    'text-transform:uppercase',
-    'letter-spacing:.5px',
-    'opacity:.92'
-  ].join(';')
-
-  dot.append(arrow)
-  layer.append(glow, line, dot, label)
+  layer.append(thumb)
   document.documentElement.append(layer)
   requestAnimationFrame(() => {
-    dot.style.transform = `translateY(${endY - startY}px)`
+    thumb.style.transform = `translateY(${endY - startY}px)`
   })
   window.setTimeout(() => {
     layer.style.transition = 'opacity 180ms ease'
