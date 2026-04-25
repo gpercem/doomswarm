@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import VideoDetailsModal, { buildVideoDetailsFromData } from './VideoDetailsModal.jsx'
+import Modal from './ui/Modal.jsx'
+import { AVATAR_URLS } from '../utils/avatars.js'
 
 const METRIC_DEFINITIONS = [
   { key: 'hook_efficiency', label: 'Hook' },
@@ -299,6 +301,46 @@ function SimilarityMeter({ memory }) {
         <span style={{ width: `${width}%` }} />
       </div>
       {reason ? <div className="memory-similarity-reason">{reason}</div> : null}
+    </div>
+  )
+}
+
+function MemoryThumbnail({ memory, className = '' }) {
+  const [thumbnailSrc, setThumbnailSrc] = useState('')
+  const canLoadThumbnail = Boolean(memory?.thumbnailPath || memory?.screenshotSheetPath)
+
+  useEffect(() => {
+    let cancelled = false
+
+    setThumbnailSrc('')
+
+    if (!canLoadThumbnail || !window.electronAPI?.getAgentMemoryThumbnail) {
+      return () => {
+        cancelled = true
+      }
+    }
+
+    window.electronAPI
+      .getAgentMemoryThumbnail(memory.id)
+      .then((src) => {
+        if (!cancelled && src) {
+          setThumbnailSrc(src)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setThumbnailSrc('')
+        }
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [canLoadThumbnail, memory?.id])
+
+  return (
+    <div className={`memory-thumbnail ${className}`} aria-hidden="true">
+      {thumbnailSrc ? <img src={thumbnailSrc} alt="" /> : <span />}
     </div>
   )
 }
@@ -614,6 +656,7 @@ function AnalyticsVideoList({ title, subtitle, items, valueLabel, emptyLabel, on
               onShowVideoDetails={onShowVideoDetails}
             >
               <div className="analytics-rank">{index + 1}</div>
+              <MemoryThumbnail memory={memory} className="analytics-video-thumbnail" />
               <div className="analytics-video-copy">
                 <div className="analytics-video-title">{getMemoryTitle(memory)}</div>
                 <div className="analytics-video-meta">
@@ -858,10 +901,100 @@ function getCreationOutputText(result) {
   }
 
   if (result.output) {
-    return JSON.stringify(result.output, null, 2)
+    return formatCreationOutputAsText(result.output)
   }
 
   return result.text || ''
+}
+
+function formatCreationOutputAsText(output) {
+  if (!output || typeof output !== 'object') {
+    return ''
+  }
+
+  if (output.type === 'newest_trends') {
+    const insights = Array.isArray(output.trendInsights) ? output.trendInsights : []
+
+    return compactText([
+      output.title || 'Newest Trends',
+      output.summary,
+      ...insights.map((insight, index) =>
+        compactText([
+          `${index + 1}. ${insight.trend || 'Trend'}`,
+          insight.evidence ? `Evidence: ${insight.evidence}` : '',
+          insight.whyItWorks ? `Why it works: ${insight.whyItWorks}` : '',
+          insight.creatorMove ? `Creator move: ${insight.creatorMove}` : ''
+        ])
+      ),
+      Array.isArray(output.warnings) && output.warnings.length ? `Warnings:\n${output.warnings.join('\n')}` : ''
+    ])
+  }
+
+  if (output.type === 'new_ideas') {
+    const ideas = Array.isArray(output.ideas) ? output.ideas : []
+
+    return compactText([
+      output.title || 'New Ideas',
+      output.niche ? `Niche: ${output.niche}` : '',
+      ...ideas.map((idea, index) =>
+        compactText([
+          `${index + 1}. ${idea.title || 'Idea'}`,
+          idea.openingHook ? `Hook: ${idea.openingHook}` : '',
+          idea.premise ? `Premise: ${idea.premise}` : '',
+          idea.format ? `Format: ${idea.format}` : '',
+          Array.isArray(idea.timelineBeatSheet) ? `Timeline:\n${idea.timelineBeatSheet.join('\n')}` : '',
+          idea.nicheFit ? `Niche fit: ${idea.nicheFit}` : ''
+        ])
+      )
+    ])
+  }
+
+  if (output.type === 'teleprompter_timeline') {
+    return formatTeleprompterScript(output)
+  }
+
+  if (output.type === 'faceless_video') {
+    const outputs = Array.isArray(output.outputs) ? output.outputs : []
+    const taskId = output.taskReference?.taskid || output.taskReference?.tasktoken || output.taskReference?.socketaccesstoken
+
+    return compactText([
+      output.title || 'Faceless Video',
+      output.strategy ? `Strategy: ${output.strategy}` : '',
+      output.taskStatus ? `Status: ${output.taskStatus}` : '',
+      taskId ? `Task: ${taskId}` : '',
+      outputs.length ? `Outputs:\n${outputs.map((item) => item.url).filter(Boolean).join('\n')}` : ''
+    ])
+  }
+
+  return compactText([output.title, output.summary, output.caption])
+}
+
+function formatTeleprompterScript(output) {
+  const scenes = getTimelineScenes(output)
+
+  return compactText([
+    output.title || 'Teleprompter Timeline',
+    output.caption ? `Caption: ${output.caption}` : '',
+    ...scenes.map((scene) =>
+      compactText([
+        `[${normalizeTimelineSeconds(scene.startSeconds).toFixed(0)}-${normalizeTimelineSeconds(scene.endSeconds).toFixed(0)}s]`,
+        scene.onScreenText ? `On-screen: ${scene.onScreenText}` : '',
+        scene.spokenLine ? `Spoken: ${scene.spokenLine}` : '',
+        scene.visualDirection ? `Visual: ${scene.visualDirection}` : '',
+        scene.pacingNote ? `Pacing: ${scene.pacingNote}` : ''
+      ])
+    ),
+    Array.isArray(output.productionNotes) && output.productionNotes.length
+      ? `Production notes:\n${output.productionNotes.join('\n')}`
+      : ''
+  ])
+}
+
+function compactText(parts) {
+  return parts
+    .filter((part) => typeof part === 'string' && part.trim())
+    .map((part) => part.trim())
+    .join('\n\n')
 }
 
 function getTimelineScenes(output) {
@@ -884,23 +1017,110 @@ function getPickerActionLabel(toolKey, busyTool) {
   return busyTool === 'apply_to_niche' ? 'Creating...' : 'Create Timeline'
 }
 
+function getCreationTool(toolKey) {
+  return CREATION_TOOLS.find((tool) => tool.key === toolKey) ?? {
+    key: toolKey,
+    title: 'Creation',
+    subtitle: 'Queued creation tool'
+  }
+}
+
+function getCreationJobTitle(job) {
+  return job?.result?.output?.title || getCreationTool(job?.toolKey).title
+}
+
+function getCreationJobKind(job) {
+  const outputType = job?.result?.output?.type
+
+  if (outputType === 'faceless_video') {
+    return 'Video'
+  }
+
+  if (outputType === 'teleprompter_timeline') {
+    return 'Teleprompter'
+  }
+
+  if (outputType === 'newest_trends') {
+    return 'Trends'
+  }
+
+  if (outputType === 'new_ideas') {
+    return 'Ideas'
+  }
+
+  return getCreationTool(job?.toolKey).title
+}
+
+function getCreationStatusLabel(status) {
+  if (status === 'queued') {
+    return 'Queued'
+  }
+
+  if (status === 'running') {
+    return 'Running'
+  }
+
+  if (status === 'complete') {
+    return 'Ready'
+  }
+
+  if (status === 'failed') {
+    return 'Failed'
+  }
+
+  return 'Waiting'
+}
+
 function normalizeTimelineSeconds(value) {
   const number = Number(value)
 
   return Number.isFinite(number) ? Math.max(0, number) : 0
 }
 
+function CopyTextButton({ text, children = 'Copy Text', className = 'memory-copy' }) {
+  const [label, setLabel] = useState(children)
+
+  async function copyText() {
+    if (!text) {
+      return
+    }
+
+    try {
+      if (window.electronAPI?.copyText) {
+        await window.electronAPI.copyText(text)
+      } else {
+        await navigator.clipboard.writeText(text)
+      }
+
+      setLabel('Copied')
+      window.setTimeout(() => setLabel(children), 1_200)
+    } catch {
+      setLabel('Failed')
+    }
+  }
+
+  return (
+    <button type="button" className={className} disabled={!text} onClick={copyText}>
+      {label}
+    </button>
+  )
+}
+
 function CreationPanel({ memories, userNiche }) {
-  const [busyTool, setBusyTool] = useState(null)
+  const [enqueuingTool, setEnqueuingTool] = useState(null)
   const [error, setError] = useState('')
-  const [result, setResult] = useState(null)
+  const [creationJobs, setCreationJobs] = useState([])
+  const [selectedJobId, setSelectedJobId] = useState(null)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [pickerToolKey, setPickerToolKey] = useState('apply_to_niche')
   const [selectedMemoryId, setSelectedMemoryId] = useState(null)
-  const [copyLabel, setCopyLabel] = useState('Copy JSON')
+  const [copyLabel, setCopyLabel] = useState('Copy Text')
+  const [clearingCreations, setClearingCreations] = useState(false)
   const memoryOptions = useMemo(() => getCreationMemoryOptions(memories), [memories])
   const hasNiche = Boolean(userNiche?.output)
-  const outputText = getCreationOutputText(result)
+  const selectedJob = creationJobs.find((job) => job.id === selectedJobId) ?? null
+  const outputText = getCreationOutputText(selectedJob?.result)
+  const canClearCreations = creationJobs.some((job) => job.status !== 'running')
 
   useEffect(() => {
     if (!selectedMemoryId && memoryOptions.length > 0) {
@@ -908,22 +1128,41 @@ function CreationPanel({ memories, userNiche }) {
     }
   }, [memoryOptions, selectedMemoryId])
 
-  async function runTool(toolKey, memoryId = null) {
-    if (!window.electronAPI || busyTool) {
+  useEffect(() => {
+    let active = true
+
+    window.electronAPI?.listCreationJobs?.().then((jobs) => {
+      if (active) {
+        setCreationJobs(Array.isArray(jobs) ? jobs : [])
+      }
+    }).catch(() => null)
+
+    const unsubscribe = window.electronAPI?.onCreationQueueChanged?.((jobs) => {
+      setCreationJobs(Array.isArray(jobs) ? jobs : [])
+    })
+
+    return () => {
+      active = false
+      unsubscribe?.()
+    }
+  }, [])
+
+  async function enqueueTool(toolKey, memoryId = null) {
+    if (!window.electronAPI || enqueuingTool) {
       return
     }
 
-    setBusyTool(toolKey)
+    setEnqueuingTool(toolKey)
     setError('')
 
     try {
-      const response = await window.electronAPI.runCreationTool({ toolKey, memoryId })
-      setResult(response)
+      const jobs = await window.electronAPI.enqueueCreationTool({ toolKey, memoryId })
+      setCreationJobs(Array.isArray(jobs) ? jobs : [])
       setPickerOpen(false)
     } catch (caughtError) {
-      setError(caughtError.message || 'The creation tool failed.')
+      setError(caughtError.message || 'The creation tool could not be queued.')
     } finally {
-      setBusyTool(null)
+      setEnqueuingTool(null)
     }
   }
 
@@ -940,9 +1179,34 @@ function CreationPanel({ memories, userNiche }) {
       }
 
       setCopyLabel('Copied')
-      window.setTimeout(() => setCopyLabel('Copy JSON'), 1_200)
+      window.setTimeout(() => setCopyLabel('Copy Text'), 1_200)
     } catch {
       setCopyLabel('Failed')
+    }
+  }
+
+  function closeResultModal() {
+    setSelectedJobId(null)
+    setCopyLabel('Copy Text')
+  }
+
+  async function clearCreations() {
+    if (!window.electronAPI?.clearCreationJobs || clearingCreations || !canClearCreations) {
+      return
+    }
+
+    setClearingCreations(true)
+    setError('')
+
+    try {
+      const jobs = await window.electronAPI.clearCreationJobs()
+      setCreationJobs(Array.isArray(jobs) ? jobs : [])
+      setSelectedJobId(null)
+      setCopyLabel('Copy Text')
+    } catch (caughtError) {
+      setError(caughtError.message || 'Creations could not be cleared.')
+    } finally {
+      setClearingCreations(false)
     }
   }
 
@@ -957,27 +1221,74 @@ function CreationPanel({ memories, userNiche }) {
       </section>
 
       <div className="creation-tool-grid">
-        {CREATION_TOOLS.map((tool) => (
-          <button
-            key={tool.key}
-            type="button"
-            className="creation-tool-button"
-            disabled={busyTool !== null || memoryOptions.length === 0 || (tool.requiresNiche && !hasNiche)}
-            onClick={() => {
-              if (toolNeedsMemoryPicker(tool.key)) {
-                setPickerToolKey(tool.key)
-                setPickerOpen(true)
-                return
-              }
+        {CREATION_TOOLS.map((tool, index) => {
+          const avatarUrl = AVATAR_URLS.length > 0 ? AVATAR_URLS[index % AVATAR_URLS.length] : null
 
-              runTool(tool.key)
-            }}
-          >
-            <strong>{busyTool === tool.key ? 'Working...' : tool.title}</strong>
-            <span>{tool.subtitle}</span>
-          </button>
-        ))}
+          return (
+            <button
+              key={tool.key}
+              type="button"
+              className="creation-tool-button"
+              style={avatarUrl ? { '--creation-tool-avatar': `url("${avatarUrl}")` } : undefined}
+              disabled={enqueuingTool !== null || memoryOptions.length === 0 || (tool.requiresNiche && !hasNiche)}
+              onClick={() => {
+                if (toolNeedsMemoryPicker(tool.key)) {
+                  setPickerToolKey(tool.key)
+                  setPickerOpen(true)
+                  return
+                }
+
+                enqueueTool(tool.key)
+              }}
+            >
+              <strong>{enqueuingTool === tool.key ? 'Queueing...' : tool.title}</strong>
+              <span>{tool.subtitle}</span>
+            </button>
+          )
+        })}
       </div>
+
+      <section className="creation-queue" aria-labelledby="creations-title">
+        <div className="creation-queue-header">
+          <div>
+            <h2 id="creations-title">Creations</h2>
+            <p>{creationJobs.length} queued or finished outputs</p>
+          </div>
+          <button
+            type="button"
+            className="memory-copy"
+            disabled={!canClearCreations || clearingCreations}
+            onClick={clearCreations}
+          >
+            {clearingCreations ? 'Clearing...' : 'Clear'}
+          </button>
+        </div>
+
+        {creationJobs.length > 0 ? (
+          <div className="creation-job-grid">
+            {creationJobs.map((job) => (
+              <button
+                key={job.id}
+                type="button"
+                className={`creation-job-button ${job.status}`}
+                disabled={job.status !== 'complete' && job.status !== 'failed'}
+                onClick={() => setSelectedJobId(job.id)}
+              >
+                <span className="creation-job-topline">
+                  <strong>{getCreationJobTitle(job)}</strong>
+                  <em>{getCreationStatusLabel(job.status)}</em>
+                </span>
+                <span>{getCreationTool(job.toolKey).subtitle}</span>
+                <small>
+                  {getCreationJobKind(job)} / {formatDate(job.finishedAt || job.startedAt || job.createdAt)}
+                </small>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="creation-empty">Queued outputs will appear here while Wiro works in the background.</div>
+        )}
+      </section>
 
       {error ? <div className="creation-error">{error}</div> : null}
 
@@ -985,25 +1296,48 @@ function CreationPanel({ memories, userNiche }) {
         <div className="creation-empty">Analyze watched videos first; Creation tools use completed database memories.</div>
       ) : null}
 
-      {result ? (
-        <section className="creation-result" aria-labelledby="creation-result-title">
-          <div className="creation-result-header">
-            <div>
-              <h2 id="creation-result-title">{result.output?.title || 'Creation Output'}</h2>
-              <p>{result.sourceMemories?.length || 0} source memories</p>
+      <Modal
+        open={Boolean(selectedJob)}
+        onClose={closeResultModal}
+        title={selectedJob ? getCreationJobTitle(selectedJob) : 'Creation Output'}
+        className="creation-result-modal"
+        footer={
+          selectedJob ? (
+            <>
+              <button type="button" className="memory-copy" onClick={closeResultModal}>
+                Close
+              </button>
+              <button type="button" className="niche-submit" onClick={copyOutput} disabled={!outputText}>
+                {copyLabel}
+              </button>
+            </>
+          ) : null
+        }
+      >
+        {selectedJob?.status === 'failed' ? (
+          <div className="creation-error">{selectedJob.error || 'This creation failed.'}</div>
+        ) : null}
+        {selectedJob?.result ? (
+          <div className="creation-result-content">
+            <div className="creation-result-header">
+              <div>
+                <h2 id="creation-result-title">{selectedJob.result.output?.title || 'Creation Output'}</h2>
+                <p>{selectedJob.result.sourceMemories?.length || 0} source memories</p>
+              </div>
+              <span className={`creation-status-pill ${selectedJob.status}`}>
+                {getCreationStatusLabel(selectedJob.status)}
+              </span>
             </div>
-            <button type="button" className="memory-copy" onClick={copyOutput}>
-              {copyLabel}
-            </button>
+            {selectedJob.result.output?.type === 'newest_trends' ? <TrendOutput output={selectedJob.result.output} /> : null}
+            {selectedJob.result.output?.type === 'new_ideas' ? <IdeaOutput output={selectedJob.result.output} /> : null}
+            {selectedJob.result.output?.type === 'teleprompter_timeline' ? (
+              <TeleprompterOutput output={selectedJob.result.output} />
+            ) : null}
+            {selectedJob.result.output?.type === 'faceless_video' ? <FacelessVideoOutput output={selectedJob.result.output} /> : null}
+            {!selectedJob.result.output ? <pre className="creation-json">{selectedJob.result.text}</pre> : null}
           </div>
-          {result.output?.type === 'newest_trends' ? <TrendOutput output={result.output} /> : null}
-          {result.output?.type === 'new_ideas' ? <IdeaOutput output={result.output} /> : null}
-          {result.output?.type === 'teleprompter_timeline' ? <TeleprompterOutput output={result.output} /> : null}
-          {result.output?.type === 'faceless_video' ? <FacelessVideoOutput output={result.output} /> : null}
-          {!result.output ? <pre className="creation-json">{result.text}</pre> : null}
-          {result.output ? <pre className="creation-json">{JSON.stringify(result.output, null, 2)}</pre> : null}
-        </section>
-      ) : null}
+        ) : null}
+      </Modal>
 
       {pickerOpen ? (
         <div className="modal-backdrop" onClick={() => setPickerOpen(false)}>
@@ -1027,6 +1361,7 @@ function CreationPanel({ memories, userNiche }) {
                       checked={selectedMemoryId === memory.id}
                       onChange={() => setSelectedMemoryId(memory.id)}
                     />
+                    <MemoryThumbnail memory={memory} className="creation-memory-thumbnail" />
                     <span>
                       <strong>{getMemoryTitle(memory)}</strong>
                       <em>
@@ -1048,10 +1383,10 @@ function CreationPanel({ memories, userNiche }) {
               <button
                 type="button"
                 className="niche-submit"
-                disabled={busyTool !== null || !selectedMemoryId}
-                onClick={() => runTool(pickerToolKey, selectedMemoryId)}
+                disabled={enqueuingTool !== null || !selectedMemoryId}
+                onClick={() => enqueueTool(pickerToolKey, selectedMemoryId)}
               >
-                {getPickerActionLabel(pickerToolKey, busyTool)}
+                {getPickerActionLabel(pickerToolKey, enqueuingTool)}
               </button>
             </div>
           </div>
@@ -1075,23 +1410,27 @@ function FacelessVideoOutput({ output }) {
           <span>{output.taskStatus || 'submitted'}</span>
         </div>
         <p>{taskId || 'Task accepted by Wiro.'}</p>
+        {taskId ? <CopyTextButton text={taskId}>Copy Task</CopyTextButton> : null}
         {output.strategy ? <small>{output.strategy}</small> : null}
       </article>
 
       <article className="creation-output-item">
         <div>
-          <strong>Prompt</strong>
+          <strong>Video settings</strong>
           <span>{output.generatorRequest?.totalVideoSeconds || '30'}s / {output.generatorRequest?.videoQuality || '1080p'}</span>
         </div>
-        <p>{output.prompt}</p>
+        <p>{output.strategy || 'Generation settings are ready.'}</p>
       </article>
 
       {displayOutputs.length > 0 ? (
         <div className="faceless-output-links">
           {displayOutputs.map((item) => (
-            <a key={item.url} href={item.url} target="_blank" rel="noreferrer">
-              {item.name || item.url}
-            </a>
+            <div key={item.url} className="faceless-output-row">
+              <a href={item.url} target="_blank" rel="noreferrer">
+                {item.name || item.url}
+              </a>
+              <CopyTextButton text={item.url}>Copy Link</CopyTextButton>
+            </div>
           ))}
         </div>
       ) : (
@@ -1197,6 +1536,7 @@ function TeleprompterOutput({ output }) {
         <button type="button" className="memory-copy" onClick={() => setElapsedSeconds(0)}>
           Reset
         </button>
+        <CopyTextButton text={formatTeleprompterScript(output)}>Copy Script</CopyTextButton>
         <button type="button" className="niche-submit" onClick={() => setPlaying((current) => !current)}>
           {playing ? 'Pause' : 'Play'}
         </button>
@@ -1566,11 +1906,16 @@ export default function Library({ memories = [], userNiche = null, llm = null, a
                         {filteredMemories.map((memory) => (
                           <tr key={memory.id}>
                             <td className="memory-video-cell">
-                              <div className="memory-title">{getMemoryTitle(memory)}</div>
-                              <div className="memory-subtitle">{getCreator(memory)} / {formatDuration(memory.videoDurationSeconds)}</div>
-                              <button type="button" className="memory-link" onClick={() => showVideoDetails(memory)}>
-                                Details
-                              </button>
+                              <div className="memory-video-with-thumb">
+                                <MemoryThumbnail memory={memory} />
+                                <div>
+                                  <div className="memory-title">{getMemoryTitle(memory)}</div>
+                                  <div className="memory-subtitle">{getCreator(memory)} / {formatDuration(memory.videoDurationSeconds)}</div>
+                                  <button type="button" className="memory-link" onClick={() => showVideoDetails(memory)}>
+                                    Details
+                                  </button>
+                                </div>
+                              </div>
                             </td>
                             <td>
                               <span className={`memory-platform ${memory.platformKey}`}>{getPlatformLabel(memory)}</span>
@@ -1629,12 +1974,17 @@ export default function Library({ memories = [], userNiche = null, llm = null, a
                               </div>
                             </td>
                             <td className="memory-video-cell">
-                              <div className="memory-title">{getMemoryTitle(memory)}</div>
-                              <div className="memory-subtitle">{getCreator(memory)} / {formatDuration(memory.videoDurationSeconds)}</div>
-                              <div className="memory-subtitle">{memory.screenshotCount || 0} screenshots</div>
-                              <button type="button" className="memory-link" onClick={() => showVideoDetails(memory)}>
-                                Details
-                              </button>
+                              <div className="memory-video-with-thumb">
+                                <MemoryThumbnail memory={memory} />
+                                <div>
+                                  <div className="memory-title">{getMemoryTitle(memory)}</div>
+                                  <div className="memory-subtitle">{getCreator(memory)} / {formatDuration(memory.videoDurationSeconds)}</div>
+                                  <div className="memory-subtitle">{memory.screenshotCount || 0} screenshots</div>
+                                  <button type="button" className="memory-link" onClick={() => showVideoDetails(memory)}>
+                                    Details
+                                  </button>
+                                </div>
+                              </div>
                             </td>
                             <td>
                               <div className="memory-summary">{getSummary(memory)}</div>

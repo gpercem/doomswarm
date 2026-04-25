@@ -15,9 +15,7 @@ function formatDateTime(value) {
 }
 
 function getRequestTitle(request) {
-  const promptStart = String(request.prompt ?? '').split('\n').find(Boolean)
-
-  return promptStart?.slice(0, 96) || `${request.provider || 'AI'} request`
+  return `${request.provider || 'AI'} ${request.kind || 'request'}`
 }
 
 function getStatusLabel(status) {
@@ -229,11 +227,6 @@ export default function DebugTab({ requests = [] }) {
             </header>
 
             <div className="debug-grid">
-              <section className="debug-panel debug-prompt-panel">
-                <h2>Prompt</h2>
-                <pre className="debug-prompt-viewer">{selectedRequest.prompt}</pre>
-              </section>
-
               <section className="debug-panel">
                 <h2>Input Images</h2>
                 {selectedRequest.inputImages.length ? (

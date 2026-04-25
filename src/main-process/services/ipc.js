@@ -1,6 +1,6 @@
 import { runCreationTool } from './creationTools.js'
 
-export function registerIpcHandlers(ipcMain, browserViewManager, wiroGrokClient, aiDebugStore) {
+export function registerIpcHandlers(ipcMain, browserViewManager, wiroGrokClient, aiDebugStore, creationQueue) {
   ipcMain.handle('get-app-state', () => browserViewManager.getAppState())
   ipcMain.handle('start-login', (_event, platformKey) => browserViewManager.startLogin(platformKey))
   ipcMain.handle('confirm-login', (_event, platformKey) => browserViewManager.confirmLogin(platformKey))
@@ -12,6 +12,9 @@ export function registerIpcHandlers(ipcMain, browserViewManager, wiroGrokClient,
   ipcMain.handle('grab-video-data', () => browserViewManager.grabVideoData())
   ipcMain.handle('open-video-window', (_event, payload) => browserViewManager.openVideoWindow(payload))
   ipcMain.handle('list-agent-memories', (_event, options) => browserViewManager.listMemories(options))
+  ipcMain.handle('get-agent-memory-thumbnail', (_event, memoryId) =>
+    browserViewManager.getMemoryThumbnailDataUrl(memoryId)
+  )
   ipcMain.handle('analyze-screen-memory', (_event, screenId, options) =>
     browserViewManager.analyzeScreenMemory(screenId, options)
   )
@@ -30,6 +33,9 @@ export function registerIpcHandlers(ipcMain, browserViewManager, wiroGrokClient,
       wiroGrokClient
     })
   )
+  ipcMain.handle('enqueue-creation-tool', (_event, payload) => creationQueue.enqueue(payload))
+  ipcMain.handle('list-creation-jobs', () => creationQueue.list())
+  ipcMain.handle('clear-creation-jobs', () => creationQueue.clear())
   ipcMain.handle('wiro-run-text', (_event, prompt, options) => wiroGrokClient.runText(prompt, options))
   ipcMain.handle('wiro-run-image', (_event, request) => wiroGrokClient.runImage(request))
   ipcMain.handle('wiro-task-detail', (_event, taskReference) => wiroGrokClient.getTaskDetail(taskReference))

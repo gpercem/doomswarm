@@ -22,6 +22,7 @@ const SELECT_COLUMNS = `
   video_data_json AS videoDataJson,
   screenshot_count AS screenshotCount,
   screenshot_sheet_path AS screenshotSheetPath,
+  thumbnail_path AS thumbnailPath,
   commentary_json AS commentaryJson,
   commentary_text AS commentaryText,
   provider_key AS providerKey,
@@ -60,6 +61,7 @@ export class AgentMemoryStore {
         video_data_json TEXT NOT NULL,
         screenshot_count INTEGER NOT NULL DEFAULT 0,
         screenshot_sheet_path TEXT,
+        thumbnail_path TEXT,
         commentary_json TEXT,
         commentary_text TEXT,
         provider_key TEXT,
@@ -79,6 +81,7 @@ export class AgentMemoryStore {
     ensureColumn(this.db, 'agent_memories', 'agent_number', 'TEXT')
     ensureColumn(this.db, 'agent_memories', 'agent_handle', 'TEXT')
     ensureColumn(this.db, 'agent_memories', 'agent_tags_json', 'TEXT')
+    ensureColumn(this.db, 'agent_memories', 'thumbnail_path', 'TEXT')
   }
 
   close() {
@@ -110,6 +113,7 @@ export class AgentMemoryStore {
         video_data_json,
         screenshot_count,
         screenshot_sheet_path,
+        thumbnail_path,
         commentary_json,
         commentary_text,
         provider_key,
@@ -117,7 +121,7 @@ export class AgentMemoryStore {
         status,
         error
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       memory.createdAt ?? now,
       now,
@@ -137,6 +141,7 @@ export class AgentMemoryStore {
       stringifyJson(memory.videoData ?? null),
       memory.screenshotCount ?? 0,
       memory.screenshotSheetPath ?? null,
+      memory.thumbnailPath ?? null,
       stringifyOptionalJson(memory.commentary),
       memory.commentaryText ?? null,
       memory.providerKey ?? null,
@@ -163,6 +168,7 @@ export class AgentMemoryStore {
       providerKey: patch.providerKey !== undefined ? patch.providerKey : existing.providerKey,
       providerResponseJson:
         patch.providerResponse !== undefined ? stringifyOptionalJson(patch.providerResponse) : existing.providerResponseJson,
+      thumbnailPath: patch.thumbnailPath !== undefined ? patch.thumbnailPath : existing.thumbnailPath,
       status: patch.status !== undefined ? patch.status : existing.status,
       error: patch.error !== undefined ? patch.error : existing.error
     }
@@ -175,6 +181,7 @@ export class AgentMemoryStore {
         commentary_text = ?,
         provider_key = ?,
         provider_response_json = ?,
+        thumbnail_path = ?,
         status = ?,
         error = ?
       WHERE id = ?
@@ -184,6 +191,7 @@ export class AgentMemoryStore {
       next.commentaryText,
       next.providerKey,
       next.providerResponseJson,
+      next.thumbnailPath,
       next.status,
       next.error,
       id
@@ -218,6 +226,13 @@ export class AgentMemoryStore {
     return path.join(this.getAssetsDir(), `${timestamp}-${key}.png`)
   }
 
+  createThumbnailPath({ screenId, videoKey }) {
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-')
+    const key = String(videoKey || `screen-${screenId || 'unknown'}`).replace(/[^a-z0-9_-]+/gi, '-').slice(0, 80)
+
+    return path.join(this.getAssetsDir(), `${timestamp}-${key}-thumbnail.png`)
+  }
+
   createAudioCapturePath({ screenId, videoKey } = {}) {
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-')
     const key = String(videoKey || `screen-${screenId || 'unknown'}`).replace(/[^a-z0-9_-]+/gi, '-').slice(0, 80)
@@ -231,6 +246,18 @@ export class AgentMemoryStore {
 
   getAssetsDir() {
     return path.join(this.app.getPath('userData'), 'agent-memory-assets')
+  }
+
+  isAssetPath(filePath) {
+    if (!filePath) {
+      return false
+    }
+
+    const assetsDir = path.resolve(this.getAssetsDir())
+    const resolvedPath = path.resolve(filePath)
+    const relativePath = path.relative(assetsDir, resolvedPath)
+
+    return relativePath && !relativePath.startsWith('..') && !path.isAbsolute(relativePath)
   }
 
   assertLoaded() {

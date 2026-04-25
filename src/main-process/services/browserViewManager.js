@@ -1,5 +1,5 @@
-import { BrowserView, BrowserWindow, session } from 'electron'
-import { writeFile } from 'node:fs/promises'
+import { BrowserView, BrowserWindow, nativeImage, session } from 'electron'
+import { readFile, writeFile } from 'node:fs/promises'
 import { createAgentIdentity } from '../config/agentIdentity.js'
 import { AGENT_MEMORY, getDefaultScreenshotCount, getDefaultUseSoundRecording } from '../config/agentMemory.js'
 import { MOBILE_USER_AGENT, PLATFORM_ORDER, PLATFORMS, getPlatform } from '../config/platforms.js'
@@ -526,6 +526,7 @@ export class BrowserViewManager {
 
       const screenshotCount = normalizeScreenshotCount(options.screenshotCount)
       const captureSound = this.useSoundRecording || Boolean(options.useSoundRecording)
+      const thumbnail = await this.captureThumbnailSample(screenView).catch(() => null)
       const { screenshots, audioCapture } = await this.captureScreenshotsUntilMediaEnds(screenView, screenshotCount, {
         captureSound,
         audioOutputPath: captureSound
@@ -539,6 +540,16 @@ export class BrowserViewManager {
         screenId: screenView.id,
         videoKey
       })
+      const thumbnailPath = this.memoryStore.createThumbnailPath({
+        screenId: screenView.id,
+        videoKey
+      })
+      const thumbnailSource = thumbnail ?? screenshots[0] ?? null
+
+      if (thumbnailSource) {
+        await writePngDataUrl(thumbnailSource.dataUrl, thumbnailPath)
+      }
+
       const contactSheet = await createScreenshotContactSheet({
         screenshots,
         outputPath: screenshotSheetPath,
@@ -565,8 +576,9 @@ export class BrowserViewManager {
         videoData: memoryVideoData,
         screenshotCount: screenshots.length,
         screenshotSheetPath,
+        thumbnailPath: thumbnailSource ? thumbnailPath : null,
         providerKey: this.videoAnalysisProvider?.key ?? null,
-        providerResponse: { contactSheet, audioCapture },
+        providerResponse: { contactSheet, thumbnail, audioCapture },
         status: this.videoAnalysisProvider ? 'analyzing' : 'captured'
       })
 
@@ -715,6 +727,90 @@ export class BrowserViewManager {
       width: normalizedSize.width,
       height: normalizedSize.height
     }
+  }
+
+  async captureThumbnailSample(screenView) {
+    const token = `thumbnail-${screenView.id}-${Date.now()}`
+    let prepared = null
+
+    try {
+      prepared = await screenView.view.webContents.executeJavaScript(getPrepareThumbnailScript({ token }), true)
+      return await this.captureScreenshotSample(screenView)
+    } finally {
+      if (prepared?.restoreToken) {
+        await screenView.view.webContents.executeJavaScript(getRestoreThumbnailScript({ token: prepared.restoreToken }), true)
+          .catch(() => null)
+      }
+    }
+  }
+
+  async getMemoryThumbnailDataUrl(memoryId) {
+    if (!this.memoryStore) {
+      return null
+    }
+
+    const id = Number(memoryId)
+
+    if (!Number.isInteger(id) || id <= 0) {
+      return null
+    }
+
+    const memory = this.memoryStore.getMemory(id)
+
+    if (!memory) {
+      return null
+    }
+
+    const thumbnailPath = memory.thumbnailPath || (await this.createThumbnailFromContactSheet(memory).catch(() => null))
+
+    if (!thumbnailPath || !this.memoryStore.isAssetPath(thumbnailPath)) {
+      return null
+    }
+
+    const buffer = await readFile(thumbnailPath)
+
+    return `data:image/png;base64,${buffer.toString('base64')}`
+  }
+
+  async createThumbnailFromContactSheet(memory) {
+    if (!memory?.screenshotSheetPath || !this.memoryStore?.isAssetPath(memory.screenshotSheetPath)) {
+      return null
+    }
+
+    const sheet = nativeImage.createFromPath(memory.screenshotSheetPath)
+
+    if (sheet.isEmpty()) {
+      return null
+    }
+
+    const size = sheet.getSize()
+    const columns = Math.max(1, Number(memory.providerResponse?.contactSheet?.columns) || AGENT_MEMORY.contactSheetColumns)
+    const rows = Math.max(1, Number(memory.providerResponse?.contactSheet?.rows) || Math.ceil((memory.screenshotCount || 1) / columns))
+    const gap = 10
+    const width = Math.max(1, Math.floor((size.width - (columns + 1) * gap) / columns))
+    const height = Math.max(1, Math.floor((size.height - (rows + 1) * gap) / rows))
+    const x = Math.min(gap, Math.max(0, size.width - 1))
+    const y = Math.min(gap, Math.max(0, size.height - 1))
+    const thumbnail = sheet.crop({
+      x,
+      y,
+      width: Math.min(width, size.width - x),
+      height: Math.min(height, size.height - y)
+    })
+
+    if (thumbnail.isEmpty()) {
+      return null
+    }
+
+    const thumbnailPath = this.memoryStore.createThumbnailPath({
+      screenId: memory.screenId,
+      videoKey: memory.videoKey
+    })
+
+    await writeFile(thumbnailPath, thumbnail.toPNG())
+    this.memoryStore.updateMemory(memory.id, { thumbnailPath })
+
+    return thumbnailPath
   }
 
   async getPlaybackState(screenView) {
@@ -1528,6 +1624,12 @@ function getVideoMemoryKey({ platformKey, videoData }) {
   return `${platformKey}:${stablePart}`
 }
 
+function writePngDataUrl(dataUrl, outputPath) {
+  const base64 = String(dataUrl || '').replace(/^data:image\/png;base64,/, '')
+
+  return writeFile(outputPath, Buffer.from(base64, 'base64'))
+}
+
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
@@ -1564,6 +1666,14 @@ function getLikeButtonActivatorScript(platformKey) {
 
 function getAgentPlaybackScript({ paused }) {
   return `(${setAgentPlaybackState.toString()})(${JSON.stringify({ paused })})`
+}
+
+function getPrepareThumbnailScript({ token }) {
+  return `(${prepareThumbnailInPage.toString()})(${JSON.stringify({ token })})`
+}
+
+function getRestoreThumbnailScript({ token }) {
+  return `(${restoreThumbnailInPage.toString()})(${JSON.stringify({ token })})`
 }
 
 function getStartAudioRecordingScript({ recordingId }) {
@@ -1635,6 +1745,114 @@ function setAgentPlaybackState({ paused }) {
     ].join(';')
 
     document.documentElement.append(layer)
+  }
+
+  return true
+}
+
+async function prepareThumbnailInPage({ token }) {
+  function visibleScore(element) {
+    if (!element) {
+      return 0
+    }
+
+    const rect = element.getBoundingClientRect()
+    const style = window.getComputedStyle(element)
+    const width = Math.max(0, Math.min(rect.right, window.innerWidth) - Math.max(rect.left, 0))
+    const height = Math.max(0, Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, 0))
+
+    if (style.visibility === 'hidden' || style.display === 'none') {
+      return 0
+    }
+
+    return width * height
+  }
+
+  function waitForEvent(target, eventName, timeoutMs) {
+    return new Promise((resolve) => {
+      let settled = false
+      const timeout = window.setTimeout(finish, timeoutMs)
+
+      function finish() {
+        if (settled) {
+          return
+        }
+
+        settled = true
+        target.removeEventListener(eventName, finish)
+        window.clearTimeout(timeout)
+        resolve()
+      }
+
+      target.addEventListener(eventName, finish, { once: true })
+    })
+  }
+
+  const video = [...document.querySelectorAll('video')]
+    .map((candidate) => ({ video: candidate, score: visibleScore(candidate) }))
+    .filter(({ score }) => score > 0)
+    .sort((a, b) => b.score - a.score)[0]?.video ?? document.querySelector('video')
+
+  if (!video) {
+    return { prepared: false, error: 'No visible video element.' }
+  }
+
+  window.__doomswarmThumbnailRestores = window.__doomswarmThumbnailRestores || new Map()
+  window.__doomswarmThumbnailRestores.set(token, {
+    video,
+    currentTime: Number.isFinite(video.currentTime) ? video.currentTime : null,
+    paused: video.paused,
+    playbackRate: video.playbackRate
+  })
+
+  video.pause()
+
+  if (video.readyState < 1) {
+    await waitForEvent(video, 'loadedmetadata', 800)
+  }
+
+  const canSeek = video.seekable && video.seekable.length > 0
+
+  if (canSeek && Number.isFinite(video.duration) && video.currentTime > 0.05) {
+    video.currentTime = 0
+    await Promise.race([waitForEvent(video, 'seeked', 900), waitForEvent(video, 'timeupdate', 900)])
+  }
+
+  await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)))
+
+  return {
+    prepared: true,
+    restoreToken: token,
+    currentTime: Number.isFinite(video.currentTime) ? video.currentTime : null
+  }
+}
+
+async function restoreThumbnailInPage({ token }) {
+  const restores = window.__doomswarmThumbnailRestores
+  const entry = restores?.get(token)
+
+  if (!entry?.video) {
+    return false
+  }
+
+  restores.delete(token)
+
+  const { video, currentTime, paused, playbackRate } = entry
+
+  if (Number.isFinite(playbackRate)) {
+    video.playbackRate = playbackRate
+  }
+
+  if (Number.isFinite(currentTime) && video.seekable && video.seekable.length > 0) {
+    try {
+      video.currentTime = currentTime
+    } catch {
+      // Some platform wrappers reject programmatic seeks; resuming is still useful.
+    }
+  }
+
+  if (!paused) {
+    await video.play().catch(() => null)
   }
 
   return true

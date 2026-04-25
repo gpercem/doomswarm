@@ -6,6 +6,8 @@ import { AgentMemoryStore } from './services/agentMemoryStore.js'
 import { AiDebugStore } from './services/aiDebugStore.js'
 import { createAppMenu } from './services/appMenu.js'
 import { BrowserViewManager } from './services/browserViewManager.js'
+import { CreationQueue } from './services/creationQueue.js'
+import { runCreationTool } from './services/creationTools.js'
 import { GeminiNicheClient } from './services/geminiNicheClient.js'
 import { registerIpcHandlers } from './services/ipc.js'
 import { LlmModelStore } from './services/llmModelStore.js'
@@ -42,6 +44,18 @@ export async function startApp() {
     nicheStore,
     geminiNicheClient
   })
+  const creationQueue = new CreationQueue({
+    runJob: (payload) =>
+      runCreationTool({
+        ...payload,
+        memories: browserViewManager.listMemories({ limit: 500 }),
+        userNiche: browserViewManager.getAppState().userNiche,
+        wiroGrokClient
+      }),
+    onChange: (jobs) => {
+      mainWindow?.webContents.send('creation-queue-changed', jobs)
+    }
+  })
   aiDebugStore.setOnChange(() => browserViewManager.broadcastState())
 
   async function openMainWindow() {
@@ -65,7 +79,7 @@ export async function startApp() {
   llmModelStore.load()
   nicheStore.load()
   createAppMenu(browserViewManager)
-  registerIpcHandlers(ipcMain, browserViewManager, wiroGrokClient, aiDebugStore)
+  registerIpcHandlers(ipcMain, browserViewManager, wiroGrokClient, aiDebugStore, creationQueue)
   await openMainWindow()
   registerGlobalPlatformShortcuts(globalShortcut, browserViewManager)
 

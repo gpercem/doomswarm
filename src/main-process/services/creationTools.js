@@ -1,5 +1,6 @@
 const TASK_POLL_INTERVAL_MS = 2_000
 const TASK_TIMEOUT_MS = 300_000
+const MEDIA_TASK_TIMEOUT_MS = 900_000
 const MAX_PROMPT_MEMORIES = 12
 const FACELESS_VIDEO_DEFAULTS = {
   videoModel: 'Wan2.2',
@@ -331,7 +332,7 @@ async function runFacelessVideoCreationTool({ toolKey, memory, userNiche, wiroGr
   const generatorRunResponse = await wiroGrokClient.runFacelessVideo(generatorRequest)
   const generatorTaskReference = getTaskReference(generatorRunResponse)
   const generatorTaskDetail = generatorTaskReference
-    ? await getOptionalTaskDetail(generatorTaskReference, wiroGrokClient)
+    ? await resolveMediaTaskIfNeeded(generatorRunResponse, wiroGrokClient)
     : null
   const outputs = collectOutputFiles(generatorTaskDetail ?? generatorRunResponse)
 
@@ -394,14 +395,6 @@ function createFallbackFacelessVideoPrompt({ memory, userNiche }) {
     `Reusable idea: ${memory.commentary?.viral_intelligence?.replication_idea || 'Use a clear hook, fast visual beats, and a concise payoff.'}`,
     'Use dynamic B-roll, word-by-word captions, a clear voiceover, and a strong final takeaway.'
   ].join(' ')
-}
-
-async function getOptionalTaskDetail(taskReference, wiroGrokClient) {
-  try {
-    return await wiroGrokClient.getTaskDetail(taskReference)
-  } catch {
-    return null
-  }
 }
 
 function compactMemoryForPrompt(memory) {
@@ -488,6 +481,38 @@ async function resolveTaskIfNeeded(runResponse, wiroGrokClient) {
   }
 
   throw new Error('Timed out waiting for the creation task.')
+}
+
+async function resolveMediaTaskIfNeeded(runResponse, wiroGrokClient) {
+  const taskReference = getTaskReference(runResponse)
+
+  if (!taskReference) {
+    return null
+  }
+
+  const startedAt = Date.now()
+  let latestDetail = null
+
+  while (Date.now() - startedAt < MEDIA_TASK_TIMEOUT_MS) {
+    await delay(TASK_POLL_INTERVAL_MS)
+    latestDetail = await wiroGrokClient.getTaskDetail(taskReference)
+
+    if (isFailedTask(latestDetail)) {
+      throw new Error(extractModelText(latestDetail) ?? 'The video creation task failed.')
+    }
+
+    const outputs = collectOutputFiles(latestDetail)
+
+    if (outputs.length > 0) {
+      return latestDetail
+    }
+
+    if (isCompletedTask(latestDetail)) {
+      throw new Error('The video creation task finished without output files.')
+    }
+  }
+
+  throw new Error('Timed out waiting for the video creation task.')
 }
 
 function getMemoryTitle(memory) {
