@@ -1,6 +1,6 @@
 import { BrowserView, BrowserWindow, session } from 'electron'
 import { MOBILE_USER_AGENT, PLATFORM_ORDER, PLATFORMS, getPlatform } from '../config/platforms.js'
-import { WARMUP_VISIBLE_MS } from '../config/ui.js'
+import { AUTO_SCROLL_INTERVAL_MS, WARMUP_VISIBLE_MS } from '../config/ui.js'
 import { getLoginViewBounds, getScreenLayoutItems } from '../view/layout.js'
 import { getPlatformKeyFromInput } from './shortcuts.js'
 import { getVideoDataExtractorScript } from './videoDataExtractors.js'
@@ -44,6 +44,10 @@ export class BrowserViewManager {
         platformKey: screenView.platformKey,
         label: PLATFORMS[screenView.platformKey].label,
         screenLabel: PLATFORMS[screenView.platformKey].screenLabel,
+        createdAt: screenView.createdAt,
+        lastScrolledAt: screenView.lastScrolledAt,
+        nextScrollAt: screenView.nextScrollAt,
+        scrollCount: screenView.scrollCount,
         dataBounds: screenView.dataBounds,
         videoData: screenView.videoData ?? null,
         videoDataError: screenView.videoDataError ?? null
@@ -121,13 +125,19 @@ export class BrowserViewManager {
       videoData: null,
       videoDataError: null,
       warmingUp: true,
-      warmupWindow: null
+      warmupWindow: null,
+      createdAt: Date.now(),
+      lastScrolledAt: null,
+      nextScrollAt: Date.now() + AUTO_SCROLL_INTERVAL_MS,
+      scrollCount: 0,
+      scrollTimer: null
     }
 
     this.nextScreenId += 1
     this.attachPlatformShortcuts(view)
     this.attachVideoDataRefresh(screenView)
     this.screenViews.push(screenView)
+    this.scheduleNextScroll(screenView, AUTO_SCROLL_INTERVAL_MS)
 
     screenView.warmupWindow = this.createWarmupWindow(mainWindow)
     screenView.warmupWindow.addBrowserView(view)
@@ -173,18 +183,7 @@ export class BrowserViewManager {
 
   scrollAllViews() {
     for (const screenView of this.screenViews) {
-      const { platformKey, view } = screenView
-      const { webContents } = view
-
-      if (webContents.isDestroyed() || screenView.warmingUp) {
-        continue
-      }
-
-      this.emitAgentScrolled(screenView.id)
-      this.keepViewActive(view)
-      this.swipeToNextItem(view, platformKey).catch((error) => {
-        console.warn('Swipe input failed:', error)
-      })
+      this.scrollScreenView(screenView)
     }
 
     setTimeout(() => {
@@ -192,14 +191,65 @@ export class BrowserViewManager {
     }, 3_500)
   }
 
-  emitAgentScrolled(screenId) {
+  scrollScreenView(screenView) {
+    const { platformKey, view } = screenView
+    const { webContents } = view
+
+    if (webContents.isDestroyed() || screenView.warmingUp) {
+      return false
+    }
+
+    screenView.scrollCount += 1
+    screenView.lastScrolledAt = Date.now()
+    this.emitAgentScrolled(screenView)
+    this.keepViewActive(view)
+    this.swipeToNextItem(view, platformKey).catch((error) => {
+      console.warn('Swipe input failed:', error)
+    })
+    this.broadcastState()
+
+    setTimeout(() => {
+      this.refreshVideoDataForScreen(screenView)
+    }, 3_500)
+
+    return true
+  }
+
+  scheduleNextScroll(screenView, delayMs = AUTO_SCROLL_INTERVAL_MS) {
+    this.clearScreenScrollTimer(screenView)
+
+    if (!this.screenViews.includes(screenView) || screenView.view.webContents.isDestroyed()) {
+      return
+    }
+
+    const delay = Math.max(1_000, Math.round(delayMs))
+
+    screenView.nextScrollAt = Date.now() + delay
+    screenView.scrollTimer = setTimeout(() => {
+      this.scrollScreenView(screenView)
+      this.scheduleNextScroll(screenView, AUTO_SCROLL_INTERVAL_MS)
+    }, delay)
+  }
+
+  clearScreenScrollTimer(screenView) {
+    if (screenView.scrollTimer) {
+      clearTimeout(screenView.scrollTimer)
+      screenView.scrollTimer = null
+    }
+  }
+
+  emitAgentScrolled(screenView) {
     const mainWindow = this.getMainWindow()
 
     if (!mainWindow || mainWindow.isDestroyed()) {
       return
     }
 
-    mainWindow.webContents.send('agent-scrolled', { screenId, at: Date.now() })
+    mainWindow.webContents.send('agent-scrolled', {
+      screenId: screenView.id,
+      at: screenView.lastScrolledAt,
+      scrollCount: screenView.scrollCount
+    })
   }
 
   async grabVideoData() {
@@ -353,6 +403,7 @@ export class BrowserViewManager {
 
     while (this.screenViews.length > 0) {
       const screenView = this.screenViews.pop()
+      this.clearScreenScrollTimer(screenView)
       this.closeWarmupWindow(screenView)
       this.removeBrowserView(screenView.view)
     }

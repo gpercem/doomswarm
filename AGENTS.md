@@ -4,7 +4,7 @@ Guidance for coding agents working in this repository.
 
 ## Project Summary
 
-Doomswarm is an Electron + React desktop app for viewing multiple short-form feed screens at once. The current platforms are YouTube Shorts and Instagram Reels.
+Doomswarm is an Electron + React desktop app for running multiple short-form feed agents at once. The current platforms are YouTube Shorts and Instagram Reels.
 
 The app is intentionally login-first:
 
@@ -51,7 +51,7 @@ Root entry files are deliberately small:
 Main process code lives under `src/main-process/`:
 
 ```text
-src/main-process/app.js                         App boot, lifecycle, timers
+src/main-process/app.js                         App boot and lifecycle
 src/main-process/config/platforms.js            Platform definitions and shortcuts
 src/main-process/config/ui.js                   Window, toolbar, layout, timer constants
 src/main-process/services/appMenu.js            Native menu construction
@@ -59,6 +59,7 @@ src/main-process/services/browserViewManager.js BrowserView lifecycle and orches
 src/main-process/services/ipc.js                IPC handler registration
 src/main-process/services/platformStateStore.js Persistent logged-in flags
 src/main-process/services/shortcuts.js          Shortcut parsing and global shortcut setup
+src/main-process/services/videoDataExtractors.js Shorts/Reels metadata extraction scripts
 src/main-process/view/layout.js                 Portrait/grid layout calculations
 src/main-process/window/createMainWindow.js     BrowserWindow creation
 src/main-process/window/paths.js                Dev/build path resolution
@@ -73,11 +74,17 @@ src/preload/electronApi.js
 Renderer code lives under `src/renderer/`:
 
 ```text
+src/renderer/components/Bedroom.jsx
 src/renderer/components/EmptyState.jsx
+src/renderer/components/IsometricRoom.jsx
+src/renderer/components/Library.jsx
+src/renderer/components/PhoneFrame.jsx
 src/renderer/components/PlatformControls.jsx
+src/renderer/components/ScreenDataPanels.jsx
 src/renderer/components/Toolbar.jsx
 src/renderer/hooks/useAppState.js
 src/renderer/state/appState.js
+src/renderer/utils/avatars.js
 ```
 
 Top-level renderer shell files remain in `src/` because Vite currently points at `src/main.jsx`:
@@ -99,8 +106,12 @@ Platform screens are native Electron `BrowserView`s, not React iframe-like conte
 - login BrowserView creation/removal
 - screen BrowserView creation/removal
 - shared platform sessions
-- tiling portrait views
+- warmup BrowserWindows for new feed views
+- parking hidden BrowserViews so they stay alive
+- moving the selected BrowserView into the phone frame
+- per-agent auto-scroll timers and scroll counts
 - auto-scroll input events
+- video metadata refreshes
 - state broadcasts to React
 
 If you need to change BrowserView behavior, start in:
@@ -109,15 +120,42 @@ If you need to change BrowserView behavior, start in:
 src/main-process/services/browserViewManager.js
 ```
 
+New feed views must be actually visible for a short warmup before being parked, especially Instagram Reels. The current behavior opens a small frameless warmup `BrowserWindow`, loads the platform view there, then moves the `BrowserView` into the normal parked/phone flow after `WARMUP_VISIBLE_MS`.
+
+Unselected agents should continue operating. Do not fully detach, destroy, or move active feed BrowserViews far offscreen just to hide them. Hidden views are parked barely on-window with their full portrait size so the site keeps rendering and accepting automated input.
+
+Each agent owns its own scroll timer. Avoid reintroducing one global `setInterval` that scrolls every agent at the same time. Scroll-related state exposed to React includes:
+
+- `createdAt`
+- `lastScrolledAt`
+- `nextScrollAt`
+- `scrollCount`
+
+The main process emits `agent-scrolled` events when one agent scrolls. The renderer uses those events for avatar jump/message effects.
+
+### Bedroom UI
+
+The primary renderer experience is the bedroom:
+
+- `Bedroom.jsx`: coordinates the room and the phone frame.
+- `IsometricRoom.jsx`: renders draggable/pannable agent avatars, speech bubbles, and the small status popover.
+- `PhoneFrame.jsx`: provides the phone-shaped target whose screen bounds are sent to the main process.
+- `Library.jsx`: placeholder library tab; agents should keep operating while this tab is active.
+- `avatars.js`: imports bitmap avatar assets from `images/avatars/`.
+
+Clicking an agent selects it for the phone frame and opens a small status window. Dragging the bedroom pans the room by manipulating the scroll position; scrollbars are intentionally hidden. Agent layout starts from the center and fills outward.
+
+Avoid putting Electron imports in these React components. Use `window.electronAPI`.
+
 ### Layout
 
-All feed screens should stay vertical/portrait. Layout math belongs in:
+All feed screens should stay vertical/portrait. Main-process view layout math belongs in:
 
 ```text
 src/main-process/view/layout.js
 ```
 
-Do not put layout calculations directly in `BrowserViewManager` unless they are view lifecycle concerns.
+Do not put layout calculations directly in `BrowserViewManager` unless they are view lifecycle concerns, such as parking or moving a BrowserView into the phone frame.
 
 Toolbar height constants must stay in sync with CSS responsive heights:
 
@@ -152,7 +190,11 @@ Current preload API:
 - `startLogin(platformKey)`
 - `confirmLogin(platformKey)`
 - `addView(platformKey)`
+- `setFocusedScreen({ screenId, bounds })`
+- `grabVideoData()`
 - `onAppStateChanged(callback)`
+- `onAgentScrolled(callback)`
+- Wiro helper methods for text/image task workflows
 
 ### Persistent Login State
 
@@ -212,6 +254,9 @@ Most UI, menu, shortcut, IPC, and BrowserView behavior is driven by platform con
 - Keep UI constants in `ui.js`.
 - Keep React components free of Electron imports.
 - Keep Electron APIs behind the preload bridge.
+- Keep agent room UI behavior in renderer components; keep actual BrowserView lifecycle and input automation in `BrowserViewManager`.
+- Preserve per-agent timers and per-agent state when changing scrolling behavior.
+- Keep new agent warmup visible for `WARMUP_VISIBLE_MS`; do not replace it with an immediately hidden load.
 - Keep generated files out of source changes.
 - Prefer small modules over adding new responsibilities to `BrowserViewManager`.
 - Run `npm run build` after code changes.
@@ -248,6 +293,11 @@ If you changed toolbar height, layout, or responsive CSS, check:
 - portrait screens do not sit under the toolbar
 - buttons remain visible at narrow widths
 - add buttons stay disabled until login is confirmed
+- a new Reels agent warms up visibly and then parks without covering the main app
+- hidden/unselected agents continue to auto-scroll
+- agents scroll on their own schedules rather than in one synchronized batch
+- selecting an agent places its BrowserView inside the phone frame
+- bedroom panning works without visible scrollbars
 
 ## Current Release Outputs
 

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { pickAvatarUrl } from '../utils/avatars.js'
 
 const CELL_X = 380
@@ -6,6 +6,33 @@ const CELL_Y = 380
 const PADDING_X = 260
 const PADDING_Y = 260
 const JUMP_DURATION_MS = 700
+const MESSAGE_FADE_MS = 260
+const AGENT_MESSAGES = [
+  'Swiping!',
+  'Scroll!',
+  'Haha!',
+  'Next one!',
+  'Zooming!',
+  'Again!',
+  'Fresh reel!',
+  'Found it!',
+  'Whee!',
+  'More!'
+]
+
+function pickRandomMessage(previousMessage) {
+  if (AGENT_MESSAGES.length <= 1) {
+    return AGENT_MESSAGES[0]
+  }
+
+  let nextMessage = AGENT_MESSAGES[Math.floor(Math.random() * AGENT_MESSAGES.length)]
+
+  if (nextMessage === previousMessage) {
+    nextMessage = AGENT_MESSAGES[(AGENT_MESSAGES.indexOf(nextMessage) + 1) % AGENT_MESSAGES.length]
+  }
+
+  return nextMessage
+}
 
 function getRingForCount(count) {
   if (count <= 1) {
@@ -62,6 +89,9 @@ function getCanvasSize(count) {
 export default function IsometricRoom({ screens, focusedScreenId, onSelect, onDeselect }) {
   const [jumpKeys, setJumpKeys] = useState({})
   const [isDragging, setIsDragging] = useState(false)
+  const [messageByScreenId, setMessageByScreenId] = useState({})
+  const [leavingMessageByScreenId, setLeavingMessageByScreenId] = useState({})
+  const [statusScreenId, setStatusScreenId] = useState(null)
   const roomRef = useRef(null)
   const dragStateRef = useRef(null)
   const dragMovedRef = useRef(false)
@@ -72,9 +102,20 @@ export default function IsometricRoom({ screens, focusedScreenId, onSelect, onDe
     }
 
     const timers = new Map()
+    const messageTimers = new Map()
 
     const unsubscribe = window.electronAPI.onAgentScrolled(({ screenId }) => {
       setJumpKeys((prev) => ({ ...prev, [screenId]: (prev[screenId] ?? 0) + 1 }))
+      setMessageByScreenId((prev) => ({ ...prev, [screenId]: pickRandomMessage(prev[screenId]) }))
+      setLeavingMessageByScreenId((prev) => {
+        if (!prev[screenId]) {
+          return prev
+        }
+
+        const next = { ...prev }
+        delete next[screenId]
+        return next
+      })
 
       const previousTimer = timers.get(screenId)
       if (previousTimer) {
@@ -87,11 +128,43 @@ export default function IsometricRoom({ screens, focusedScreenId, onSelect, onDe
           timers.delete(screenId)
         }, JUMP_DURATION_MS)
       )
+
+      const previousMessageTimer = messageTimers.get(screenId)
+      if (previousMessageTimer) {
+        clearTimeout(previousMessageTimer)
+      }
+
+      messageTimers.set(
+        screenId,
+        setTimeout(() => {
+          messageTimers.delete(screenId)
+          setMessageByScreenId((prev) => {
+            const message = prev[screenId]
+            if (message) {
+              setLeavingMessageByScreenId((leavingPrev) => ({ ...leavingPrev, [screenId]: message }))
+              setTimeout(() => {
+                setLeavingMessageByScreenId((leavingPrev) => {
+                  const nextLeaving = { ...leavingPrev }
+                  delete nextLeaving[screenId]
+                  return nextLeaving
+                })
+              }, MESSAGE_FADE_MS)
+            }
+
+            const next = { ...prev }
+            delete next[screenId]
+            return next
+          })
+        }, 1_000 + Math.round(Math.random() * 1_000))
+      )
     })
 
     return () => {
       unsubscribe?.()
       for (const timer of timers.values()) {
+        clearTimeout(timer)
+      }
+      for (const timer of messageTimers.values()) {
         clearTimeout(timer)
       }
     }
@@ -111,7 +184,7 @@ export default function IsometricRoom({ screens, focusedScreenId, onSelect, onDe
   }, [canvasSize.width, canvasSize.height, screens.length])
 
   function handlePointerDown(event) {
-    if (event.button !== 0 || event.target.closest?.('.agent-avatar')) {
+    if (event.button !== 0 || event.target.closest?.('.agent-avatar, .agent-status-window')) {
       return
     }
 
@@ -172,8 +245,14 @@ export default function IsometricRoom({ screens, focusedScreenId, onSelect, onDe
     }
 
     if (event.target === event.currentTarget) {
+      setStatusScreenId(null)
       onDeselect?.()
     }
+  }
+
+  function handleAgentClick(screenId) {
+    setStatusScreenId(screenId)
+    onSelect(screenId)
   }
 
   return (
@@ -202,30 +281,54 @@ export default function IsometricRoom({ screens, focusedScreenId, onSelect, onDe
             const jumpKey = jumpKeys[screen.id] ?? 0
 
             return (
-              <button
-                key={screen.id}
-                type="button"
-                className={`agent-avatar agent-avatar-${screen.platformKey}${isSelected ? ' selected' : ''}`}
-                style={{ left: slot.left, top: slot.top }}
-                onClick={() => onSelect(screen.id)}
-              >
-                <div className="agent-avatar-figure">
-                  <span className="agent-avatar-shadow" aria-hidden="true" />
-                  <div className="agent-avatar-bounce" key={jumpKey} data-jumping={jumpKey > 0 || undefined}>
-                    <div className="agent-avatar-portrait">
-                      {avatarUrl ? (
-                        <img src={avatarUrl} alt="" draggable={false} />
-                      ) : (
-                        <span className="agent-avatar-initial">{screen.label?.[0] ?? '?'}</span>
-                      )}
+              <Fragment key={screen.id}>
+                <button
+                  type="button"
+                  className={`agent-avatar agent-avatar-${screen.platformKey}${isSelected ? ' selected' : ''}`}
+                  style={{ left: slot.left, top: slot.top }}
+                  onClick={() => handleAgentClick(screen.id)}
+                >
+                  {messageByScreenId[screen.id] || leavingMessageByScreenId[screen.id] ? (
+                    <span
+                      className={`agent-message-bubble${messageByScreenId[screen.id] ? '' : ' leaving'}`}
+                      aria-hidden={!messageByScreenId[screen.id]}
+                    >
+                      {messageByScreenId[screen.id] ?? leavingMessageByScreenId[screen.id]}
+                    </span>
+                  ) : null}
+                  <div className="agent-avatar-figure">
+                    <span className="agent-avatar-shadow" aria-hidden="true" />
+                    <div className="agent-avatar-bounce" key={jumpKey} data-jumping={jumpKey > 0 || undefined}>
+                      <div className="agent-avatar-portrait">
+                        {avatarUrl ? (
+                          <img src={avatarUrl} alt="" draggable={false} />
+                        ) : (
+                          <span className="agent-avatar-initial">{screen.label?.[0] ?? '?'}</span>
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
-                <div className="agent-avatar-tag">
-                  <span className="agent-avatar-name">Agent #{screen.index + 1}</span>
-                  <span className="agent-avatar-platform">{screen.label}</span>
-                </div>
-              </button>
+                  <div className="agent-avatar-tag">
+                    <span className="agent-avatar-name">Agent #{screen.index + 1}</span>
+                    <span className="agent-avatar-platform">{screen.label}</span>
+                  </div>
+                </button>
+                {statusScreenId === screen.id ? (
+                  <div
+                    className="agent-status-window"
+                    style={{ left: slot.left + 116, top: slot.top - 226 }}
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <div className="agent-status-title">Agent #{screen.index + 1}</div>
+                    <div className="agent-status-actions">
+                      <button type="button">Scrolled {screen.scrollCount ?? 0}</button>
+                      <button type="button">{screen.label}</button>
+                      <button type="button">{screen.screenLabel}</button>
+                      <button type="button" onClick={() => setStatusScreenId(null)}>Close</button>
+                    </div>
+                  </div>
+                ) : null}
+              </Fragment>
             )
           })
         )}

@@ -2,7 +2,6 @@ import { app, BrowserWindow, globalShortcut, ipcMain } from 'electron'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { PLATFORMS } from './config/platforms.js'
-import { AUTO_SCROLL_INTERVAL_MS } from './config/ui.js'
 import { createAppMenu } from './services/appMenu.js'
 import { BrowserViewManager } from './services/browserViewManager.js'
 import { registerIpcHandlers } from './services/ipc.js'
@@ -16,7 +15,6 @@ const isDev = Boolean(process.env.ELECTRON_RENDERER_URL)
 
 export async function startApp() {
   let mainWindow = null
-  let scrollTimer = null
 
   const platformStateStore = new PlatformStateStore({ app, platforms: PLATFORMS })
   const wiroGrokClient = new WiroGrokClient()
@@ -47,10 +45,6 @@ export async function startApp() {
   await openMainWindow()
   registerGlobalPlatformShortcuts(globalShortcut, browserViewManager)
 
-  scrollTimer = setInterval(() => {
-    browserViewManager.scrollAllViews()
-  }, AUTO_SCROLL_INTERVAL_MS)
-
   app.on('activate', async () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       await openMainWindow()
@@ -59,11 +53,6 @@ export async function startApp() {
 
   app.on('before-quit', () => {
     globalShortcut.unregisterAll()
-
-    if (scrollTimer) {
-      clearInterval(scrollTimer)
-      scrollTimer = null
-    }
 
     browserViewManager.removeAllViews()
   })
