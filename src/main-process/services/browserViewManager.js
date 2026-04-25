@@ -494,10 +494,14 @@ function showSwipeVisualizer({ x, startY, endY }) {
   }
 
   const layer = document.createElement('div')
+  const glow = document.createElement('div')
   const line = document.createElement('div')
   const dot = document.createElement('div')
+  const arrow = document.createElement('div')
   const label = document.createElement('div')
   const distance = Math.abs(startY - endY)
+  const top = Math.min(startY, endY)
+  const direction = endY < startY ? 'up' : 'down'
 
   layer.id = '__doomswarm_swipe_visualizer'
   layer.style.cssText = [
@@ -506,49 +510,87 @@ function showSwipeVisualizer({ x, startY, endY }) {
     'z-index:2147483647',
     'pointer-events:none',
     'font:700 11px/1.2 system-ui,-apple-system,BlinkMacSystemFont,sans-serif',
-    'color:#111827'
+    'color:rgba(255,255,255,.88)'
+  ].join(';')
+
+  glow.style.cssText = [
+    'position:absolute',
+    `left:${x - 44}px`,
+    `top:${top - 18}px`,
+    'width:88px',
+    `height:${distance + 36}px`,
+    'border-radius:999px',
+    'background:radial-gradient(ellipse at center,rgba(255,255,255,.24),rgba(255,255,255,.06) 48%,rgba(255,255,255,0) 72%)',
+    'filter:blur(1px)',
+    'opacity:.85'
   ].join(';')
 
   line.style.cssText = [
     'position:absolute',
-    `left:${x - 2}px`,
-    `top:${Math.min(startY, endY)}px`,
-    'width:4px',
+    `left:${x - 3}px`,
+    `top:${top}px`,
+    'width:6px',
     `height:${distance}px`,
     'border-radius:999px',
-    'background:linear-gradient(180deg,#10b981,#f97316)',
-    'box-shadow:0 0 0 3px rgba(255,255,255,.85),0 8px 20px rgba(0,0,0,.35)'
+    'background:linear-gradient(180deg,rgba(255,255,255,.18),rgba(255,255,255,.62),rgba(255,255,255,.18))',
+    'box-shadow:0 0 18px rgba(255,255,255,.45),0 6px 20px rgba(0,0,0,.22)',
+    'overflow:hidden'
   ].join(';')
 
   dot.style.cssText = [
     'position:absolute',
-    `left:${x - 14}px`,
-    `top:${startY - 14}px`,
-    'width:28px',
-    'height:28px',
+    `left:${x - 18}px`,
+    `top:${startY - 18}px`,
+    'width:36px',
+    'height:36px',
     'border-radius:999px',
-    'background:#10b981',
-    'box-shadow:0 0 0 4px rgba(255,255,255,.9),0 8px 20px rgba(0,0,0,.35)',
-    'transition:transform 820ms cubic-bezier(.45,0,.2,1)'
+    'background:rgba(255,255,255,.48)',
+    'border:1px solid rgba(255,255,255,.72)',
+    'backdrop-filter:blur(10px) saturate(140%)',
+    '-webkit-backdrop-filter:blur(10px) saturate(140%)',
+    'box-shadow:0 0 0 8px rgba(255,255,255,.12),0 14px 34px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.7)',
+    'transition:transform 820ms cubic-bezier(.45,0,.2,1),opacity 240ms ease'
   ].join(';')
 
-  label.textContent = `Doomswarm swipe ${Math.round(distance)}px`
+  arrow.textContent = direction === 'up' ? '↑' : '↓'
+  arrow.style.cssText = [
+    'position:absolute',
+    'inset:0',
+    'display:grid',
+    'place-items:center',
+    'font:800 20px/1 system-ui,-apple-system,BlinkMacSystemFont,sans-serif',
+    'color:rgba(255,255,255,.94)',
+    'text-shadow:0 1px 8px rgba(0,0,0,.28)'
+  ].join(';')
+
+  label.textContent = `Swipe ${Math.round(distance)}px`
   label.style.cssText = [
     'position:absolute',
-    `left:${Math.min(window.innerWidth - 170, x + 16)}px`,
+    `left:${Math.min(window.innerWidth - 128, x + 24)}px`,
     `top:${Math.max(8, endY)}px`,
-    'padding:5px 8px',
-    'border-radius:4px',
-    'background:rgba(255,255,255,.92)',
-    'box-shadow:0 4px 14px rgba(0,0,0,.2)',
-    'white-space:nowrap'
+    'padding:7px 10px',
+    'border:1px solid rgba(255,255,255,.42)',
+    'border-radius:999px',
+    'background:rgba(255,255,255,.22)',
+    'backdrop-filter:blur(12px) saturate(140%)',
+    '-webkit-backdrop-filter:blur(12px) saturate(140%)',
+    'box-shadow:0 10px 28px rgba(0,0,0,.22),inset 0 1px 0 rgba(255,255,255,.5)',
+    'white-space:nowrap',
+    'text-transform:uppercase',
+    'letter-spacing:.5px',
+    'opacity:.92'
   ].join(';')
 
-  layer.append(line, dot, label)
+  dot.append(arrow)
+  layer.append(glow, line, dot, label)
   document.documentElement.append(layer)
   requestAnimationFrame(() => {
     dot.style.transform = `translateY(${endY - startY}px)`
   })
+  window.setTimeout(() => {
+    layer.style.transition = 'opacity 180ms ease'
+    layer.style.opacity = '0'
+  }, 1_160)
   window.setTimeout(() => {
     layer.remove()
   }, 1_400)
