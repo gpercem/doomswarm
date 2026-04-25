@@ -1807,11 +1807,45 @@ function stopAudioRecordingInPage({ recordingId }) {
       reader.readAsDataURL(blob)
     }
 
-    entry.recorder.addEventListener('stop', finish, { once: true })
+    const recorder = entry.recorder
+    const stopIfActive = () => {
+      if (recorder.state === 'inactive') {
+        finish()
+        return
+      }
+
+      recorder.addEventListener('stop', finish, { once: true })
+
+      try {
+        recorder.requestData()
+      } catch (error) {
+        if (recorder.state === 'inactive') {
+          finish()
+          return
+        }
+
+        throw error
+      }
+
+      if (recorder.state === 'inactive') {
+        finish()
+        return
+      }
+
+      try {
+        recorder.stop()
+      } catch (error) {
+        if (recorder.state === 'inactive') {
+          finish()
+          return
+        }
+
+        throw error
+      }
+    }
 
     try {
-      entry.recorder.requestData()
-      entry.recorder.stop()
+      stopIfActive()
     } catch (error) {
       cleanup()
       resolve({
