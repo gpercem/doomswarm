@@ -1,0 +1,17 @@
+import { ipcRenderer } from 'electron'
+
+export const electronApi = {
+  getAppState: () => ipcRenderer.invoke('get-app-state'),
+  startLogin: (platform) => ipcRenderer.invoke('start-login', platform),
+  confirmLogin: (platform) => ipcRenderer.invoke('confirm-login', platform),
+  addView: (platform) => ipcRenderer.invoke('add-view', platform),
+  onAppStateChanged: (callback) => {
+    const listener = (_event, state) => callback(state)
+
+    ipcRenderer.on('app-state-changed', listener)
+
+    return () => {
+      ipcRenderer.removeListener('app-state-changed', listener)
+    }
+  }
+}

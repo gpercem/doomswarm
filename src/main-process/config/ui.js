@@ -1,0 +1,27 @@
+export const TOOLBAR_HEIGHTS = {
+  default: 96,
+  medium: 148,
+  compact: 230
+}
+
+export const RESPONSIVE_BREAKPOINTS = {
+  medium: 1180,
+  compact: 850
+}
+
+export const SCREEN_LAYOUT = {
+  gap: 12,
+  portraitWidth: 9,
+  portraitHeight: 16
+}
+
+export const MAIN_WINDOW_OPTIONS = {
+  width: 1280,
+  height: 900,
+  minWidth: 800,
+  minHeight: 600,
+  title: 'Doomswarm',
+  backgroundColor: '#0b0d10'
+}
+
+export const AUTO_SCROLL_INTERVAL_MS = 10_000
