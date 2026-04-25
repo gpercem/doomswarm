@@ -1,3 +1,5 @@
+import { runCreationTool } from './creationTools.js'
+
 export function registerIpcHandlers(ipcMain, browserViewManager, wiroGrokClient, aiDebugStore) {
   ipcMain.handle('get-app-state', () => browserViewManager.getAppState())
   ipcMain.handle('start-login', (_event, platformKey) => browserViewManager.startLogin(platformKey))
@@ -8,6 +10,7 @@ export function registerIpcHandlers(ipcMain, browserViewManager, wiroGrokClient,
   ipcMain.handle('resume-agent', (_event, screenId) => browserViewManager.resumeAgent(screenId))
   ipcMain.handle('retire-agent', (_event, screenId) => browserViewManager.retireAgent(screenId))
   ipcMain.handle('grab-video-data', () => browserViewManager.grabVideoData())
+  ipcMain.handle('open-video-window', (_event, payload) => browserViewManager.openVideoWindow(payload))
   ipcMain.handle('list-agent-memories', (_event, options) => browserViewManager.listMemories(options))
   ipcMain.handle('analyze-screen-memory', (_event, screenId, options) =>
     browserViewManager.analyzeScreenMemory(screenId, options)
@@ -16,8 +19,17 @@ export function registerIpcHandlers(ipcMain, browserViewManager, wiroGrokClient,
   ipcMain.handle('set-like-similar-videos-to-niche', (_event, enabled) =>
     browserViewManager.setLikeSimilarVideosToNiche(enabled)
   )
+  ipcMain.handle('set-use-sound-recording', (_event, enabled) => browserViewManager.setUseSoundRecording(enabled))
   ipcMain.handle('generate-user-niche', (_event, payload) => browserViewManager.generateUserNiche(payload))
   ipcMain.handle('clear-user-niche', () => browserViewManager.clearUserNiche())
+  ipcMain.handle('run-creation-tool', (_event, payload) =>
+    runCreationTool({
+      ...payload,
+      memories: browserViewManager.listMemories({ limit: 500 }),
+      userNiche: browserViewManager.getAppState().userNiche,
+      wiroGrokClient
+    })
+  )
   ipcMain.handle('wiro-run-text', (_event, prompt, options) => wiroGrokClient.runText(prompt, options))
   ipcMain.handle('wiro-run-image', (_event, request) => wiroGrokClient.runImage(request))
   ipcMain.handle('wiro-task-detail', (_event, taskReference) => wiroGrokClient.getTaskDetail(taskReference))

@@ -6,7 +6,8 @@ export const AGENT_MEMORY = {
   maxWatchMs: 45_000,
   minCaptureDelayMs: 250,
   contactSheetColumns: 4,
-  screenshotMaxWidth: 360
+  screenshotMaxWidth: 360,
+  defaultUseSoundRecording: false
 }
 
 export function getDefaultScreenshotCount() {
@@ -17,4 +18,12 @@ export function getDefaultScreenshotCount() {
   }
 
   return Math.min(AGENT_MEMORY.maxScreenshotCount, Math.max(AGENT_MEMORY.minScreenshotCount, value))
+}
+
+export function getDefaultUseSoundRecording() {
+  return ['1', 'true', 'yes', 'on'].includes(
+    String(process.env.DOOMSWARM_USE_SOUND_RECORDING ?? AGENT_MEMORY.defaultUseSoundRecording)
+      .trim()
+      .toLowerCase()
+  )
 }

@@ -1,6 +1,7 @@
 import { BrowserView, BrowserWindow, session } from 'electron'
+import { writeFile } from 'node:fs/promises'
 import { createAgentIdentity } from '../config/agentIdentity.js'
-import { AGENT_MEMORY, getDefaultScreenshotCount } from '../config/agentMemory.js'
+import { AGENT_MEMORY, getDefaultScreenshotCount, getDefaultUseSoundRecording } from '../config/agentMemory.js'
 import { MOBILE_USER_AGENT, PLATFORM_ORDER, PLATFORMS, getPlatform } from '../config/platforms.js'
 import { AUTO_SCROLL_INTERVAL_MS, LIKE_BEFORE_SCROLL_DELAY_MS, WARMUP_VISIBLE_MS } from '../config/ui.js'
 import { getLoginViewBounds, getScreenLayoutItems } from '../view/layout.js'
@@ -28,6 +29,7 @@ export class BrowserViewManager {
     this.nicheStore = nicheStore
     this.geminiNicheClient = geminiNicheClient
     this.likeSimilarVideosToNiche = false
+    this.useSoundRecording = getDefaultUseSoundRecording()
     this.activeLoginPlatform = null
     this.loginView = null
     this.screenViews = []
@@ -86,6 +88,7 @@ export class BrowserViewManager {
       userNiche: this.nicheStore?.getSnapshot() ?? null,
       automation: {
         likeSimilarVideosToNiche: this.likeSimilarVideosToNiche,
+        useSoundRecording: this.useSoundRecording,
         nicheLikeSimilarityThreshold: NICHE_LIKE_SIMILARITY_THRESHOLD
       },
       totalScreens: this.screenViews.length
@@ -428,6 +431,13 @@ export class BrowserViewManager {
     return this.getAppState()
   }
 
+  setUseSoundRecording(enabled) {
+    this.useSoundRecording = Boolean(enabled)
+    this.broadcastState()
+
+    return this.getAppState()
+  }
+
   async generateUserNiche(payload) {
     if (!this.geminiNicheClient || !this.nicheStore) {
       throw new Error('Niche analysis is not available.')
@@ -515,7 +525,16 @@ export class BrowserViewManager {
       screenView.lastCapturedVideoKey = videoKey
 
       const screenshotCount = normalizeScreenshotCount(options.screenshotCount)
-      const screenshots = await this.captureScreenshotsUntilMediaEnds(screenView, screenshotCount)
+      const captureSound = this.useSoundRecording || Boolean(options.useSoundRecording)
+      const { screenshots, audioCapture } = await this.captureScreenshotsUntilMediaEnds(screenView, screenshotCount, {
+        captureSound,
+        audioOutputPath: captureSound
+          ? this.memoryStore.createAudioCapturePath({
+              screenId: screenView.id,
+              videoKey
+            })
+          : null
+      })
       const screenshotSheetPath = this.memoryStore.createScreenshotSheetPath({
         screenId: screenView.id,
         videoKey
@@ -547,7 +566,7 @@ export class BrowserViewManager {
         screenshotCount: screenshots.length,
         screenshotSheetPath,
         providerKey: this.videoAnalysisProvider?.key ?? null,
-        providerResponse: { contactSheet },
+        providerResponse: { contactSheet, audioCapture },
         status: this.videoAnalysisProvider ? 'analyzing' : 'captured'
       })
 
@@ -560,6 +579,7 @@ export class BrowserViewManager {
           videoData,
           screenshotSheetPath,
           screenshotCount: screenshots.length,
+          audioCapture,
           userNiche: this.nicheStore?.getSnapshot() ?? null
         }
 
@@ -641,7 +661,7 @@ export class BrowserViewManager {
     return Number.isFinite(score) && score >= NICHE_LIKE_SIMILARITY_THRESHOLD
   }
 
-  async captureScreenshotsUntilMediaEnds(screenView, screenshotCount) {
+  async captureScreenshotsUntilMediaEnds(screenView, screenshotCount, { captureSound = false, audioOutputPath = null } = {}) {
     const screenshots = []
     const firstState = await this.getPlaybackState(screenView)
     const watchMs = getCaptureWatchMs(firstState)
@@ -650,28 +670,37 @@ export class BrowserViewManager {
         ? 0
         : Math.max(AGENT_MEMORY.minCaptureDelayMs, Math.round(watchMs / Math.max(1, screenshotCount - 1)))
     let previousTime = Number.isFinite(firstState?.currentTime) ? firstState.currentTime : null
+    const audioRecording = captureSound ? await this.startAudioRecording(screenView) : null
 
-    for (let index = 0; index < screenshotCount; index += 1) {
-      screenshots.push(await this.captureScreenshotSample(screenView))
+    try {
+      for (let index = 0; index < screenshotCount; index += 1) {
+        screenshots.push(await this.captureScreenshotSample(screenView))
 
-      if (index === screenshotCount - 1) {
-        break
+        if (index === screenshotCount - 1) {
+          break
+        }
+
+        await delay(delayMs)
+
+        const state = await this.getPlaybackState(screenView)
+        const currentTime = Number.isFinite(state?.currentTime) ? state.currentTime : null
+        const wrappedToStart = previousTime !== null && currentTime !== null && currentTime + 0.75 < previousTime
+
+        if (state?.ended || wrappedToStart) {
+          break
+        }
+
+        previousTime = currentTime
       }
 
-      await delay(delayMs)
-
-      const state = await this.getPlaybackState(screenView)
-      const currentTime = Number.isFinite(state?.currentTime) ? state.currentTime : null
-      const wrappedToStart = previousTime !== null && currentTime !== null && currentTime + 0.75 < previousTime
-
-      if (state?.ended || wrappedToStart) {
-        break
+      return {
+        screenshots,
+        audioCapture: await this.stopAudioRecording(screenView, audioRecording, audioOutputPath)
       }
-
-      previousTime = currentTime
+    } catch (error) {
+      await this.stopAudioRecording(screenView, audioRecording, audioOutputPath).catch(() => null)
+      throw error
     }
-
-    return screenshots
   }
 
   async captureScreenshotSample(screenView) {
@@ -694,6 +723,90 @@ export class BrowserViewManager {
     }
 
     return screenView.view.webContents.executeJavaScript(GET_PLAYBACK_STATE_SCRIPT, true).catch(() => null)
+  }
+
+  async startAudioRecording(screenView) {
+    if (screenView.view.webContents.isDestroyed()) {
+      return {
+        started: false,
+        error: 'The screen is no longer available.'
+      }
+    }
+
+    const recordingId = `memory-${screenView.id}-${Date.now()}`
+
+    return screenView.view.webContents
+      .executeJavaScript(getStartAudioRecordingScript({ recordingId }), true)
+      .catch((error) => ({
+        started: false,
+        error: error.message
+      }))
+  }
+
+  async stopAudioRecording(screenView, audioRecording, audioOutputPath) {
+    if (!audioRecording?.started || !audioRecording.recordingId) {
+      return audioRecording?.error
+        ? {
+            enabled: true,
+            available: false,
+            error: audioRecording.error
+          }
+        : null
+    }
+
+    if (screenView.view.webContents.isDestroyed()) {
+      return {
+        enabled: true,
+        available: false,
+        recordingId: audioRecording.recordingId,
+        error: 'The screen was closed before audio recording stopped.'
+      }
+    }
+
+    const result = await screenView.view.webContents
+      .executeJavaScript(getStopAudioRecordingScript({ recordingId: audioRecording.recordingId }), true)
+      .catch((error) => ({
+        ok: false,
+        error: error.message
+      }))
+
+    if (!result?.ok || !result.dataUrl) {
+      return {
+        enabled: true,
+        available: false,
+        recordingId: audioRecording.recordingId,
+        mimeType: result?.mimeType ?? audioRecording.mimeType ?? null,
+        durationMs: result?.durationMs ?? null,
+        error: result?.error ?? 'Audio recording produced no data.'
+      }
+    }
+
+    const audioPath = audioOutputPath || this.memoryStore.createAudioCapturePath({ screenId: screenView.id })
+    const base64 = String(result.dataUrl).split(',')[1]
+
+    if (!base64) {
+      return {
+        enabled: true,
+        available: false,
+        recordingId: audioRecording.recordingId,
+        mimeType: result.mimeType ?? audioRecording.mimeType ?? null,
+        durationMs: result.durationMs ?? null,
+        error: 'Audio recording data was not base64 encoded.'
+      }
+    }
+
+    await writeFile(audioPath, Buffer.from(base64, 'base64'))
+
+    return {
+      enabled: true,
+      available: true,
+      recordingId: audioRecording.recordingId,
+      path: audioPath,
+      mimeType: result.mimeType ?? audioRecording.mimeType ?? 'audio/webm',
+      size: result.size ?? null,
+      durationMs: result.durationMs ?? null,
+      capturedAt: new Date().toISOString()
+    }
   }
 
   setFocusedScreen({ screenId, bounds } = {}) {
@@ -1196,6 +1309,43 @@ export class BrowserViewManager {
     warmupWindow.destroy()
   }
 
+  async openVideoWindow({ url, platformKey } = {}) {
+    const normalizedUrl = normalizeVideoUrl(url)
+    const platform = platformKey ? getPlatform(platformKey) : null
+    const parentWindow = this.getMainWindow()
+    const videoWindow = new BrowserWindow({
+      width: 430,
+      height: 760,
+      minWidth: 360,
+      minHeight: 560,
+      title: 'Doomswarm Video',
+      parent: parentWindow && !parentWindow.isDestroyed() ? parentWindow : undefined,
+      backgroundColor: '#0A0A14',
+      webPreferences: {
+        session: platform ? session.fromPartition(platform.partition) : session.defaultSession,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        webSecurity: false
+      }
+    })
+
+    videoWindow.webContents.setUserAgent(MOBILE_USER_AGENT)
+    videoWindow.webContents.setWindowOpenHandler(({ url: nextUrl }) => {
+      try {
+        videoWindow.loadURL(normalizeVideoUrl(nextUrl))
+      } catch (_error) {
+        return { action: 'deny' }
+      }
+
+      return { action: 'deny' }
+    })
+
+    await videoWindow.loadURL(normalizedUrl)
+
+    return { ok: true }
+  }
+
   keepViewActive(view) {
     const { webContents } = view
 
@@ -1382,6 +1532,16 @@ function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+function normalizeVideoUrl(url) {
+  const parsedUrl = new URL(String(url || ''))
+
+  if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
+    throw new Error('Video URL must be an HTTP or HTTPS URL.')
+  }
+
+  return parsedUrl.toString()
+}
+
 function getSwipeToNextScript({ x, startY, endY, deltaY }) {
   return `(${dispatchSwipeToNext.toString()})(${JSON.stringify({ x, startY, endY, deltaY })})`
 }
@@ -1404,6 +1564,14 @@ function getLikeButtonActivatorScript(platformKey) {
 
 function getAgentPlaybackScript({ paused }) {
   return `(${setAgentPlaybackState.toString()})(${JSON.stringify({ paused })})`
+}
+
+function getStartAudioRecordingScript({ recordingId }) {
+  return `(${startAudioRecordingInPage.toString()})(${JSON.stringify({ recordingId })})`
+}
+
+function getStopAudioRecordingScript({ recordingId }) {
+  return `(${stopAudioRecordingInPage.toString()})(${JSON.stringify({ recordingId })})`
 }
 
 function getAgentStatus(screenView) {
@@ -1470,6 +1638,192 @@ function setAgentPlaybackState({ paused }) {
   }
 
   return true
+}
+
+function startAudioRecordingInPage({ recordingId }) {
+  function visibleScore(element) {
+    if (!element) {
+      return 0
+    }
+
+    const rect = element.getBoundingClientRect()
+    const width = Math.max(0, Math.min(rect.right, window.innerWidth) - Math.max(rect.left, 0))
+    const height = Math.max(0, Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, 0))
+
+    return width * height
+  }
+
+  try {
+    const video = [...document.querySelectorAll('video')]
+      .map((candidate) => ({ video: candidate, score: visibleScore(candidate) }))
+      .filter(({ score }) => score > 0)
+      .sort((a, b) => b.score - a.score)[0]?.video ?? document.querySelector('video')
+
+    if (!video) {
+      return {
+        started: false,
+        recordingId,
+        error: 'No video element was found for sound recording.'
+      }
+    }
+
+    const captureStream = video.captureStream || video.mozCaptureStream
+
+    if (typeof captureStream !== 'function') {
+      return {
+        started: false,
+        recordingId,
+        error: 'This video element does not expose captureStream().'
+      }
+    }
+
+    const sourceStream = captureStream.call(video)
+    const audioTracks = sourceStream.getAudioTracks()
+
+    if (!audioTracks.length) {
+      sourceStream.getTracks().forEach((track) => track.stop())
+
+      return {
+        started: false,
+        recordingId,
+        error: 'The current video stream has no audio track.'
+      }
+    }
+
+    const mimeTypes = [
+      'audio/webm;codecs=opus',
+      'audio/webm',
+      'video/webm;codecs=opus',
+      'video/webm'
+    ]
+    const mimeType = mimeTypes.find((candidate) => MediaRecorder.isTypeSupported(candidate)) || ''
+    const audioStream = new MediaStream(audioTracks)
+    const recorder = new MediaRecorder(audioStream, mimeType ? { mimeType } : undefined)
+    const chunks = []
+    const previousMuted = video.muted
+    const previousVolume = video.volume
+
+    window.__doomswarmAudioRecorders = window.__doomswarmAudioRecorders || new Map()
+    recorder.addEventListener('dataavailable', (event) => {
+      if (event.data?.size) {
+        chunks.push(event.data)
+      }
+    })
+
+    video.muted = false
+    video.volume = 1
+    video.play?.().catch?.(() => {})
+    recorder.start(1_000)
+    window.__doomswarmAudioRecorders.set(recordingId, {
+      recorder,
+      chunks,
+      stream: audioStream,
+      sourceStream,
+      startedAt: Date.now(),
+      previousMuted,
+      previousVolume,
+      video
+    })
+
+    return {
+      started: true,
+      recordingId,
+      mimeType: recorder.mimeType || mimeType || 'audio/webm',
+      trackCount: audioTracks.length
+    }
+  } catch (error) {
+    return {
+      started: false,
+      recordingId,
+      error: error.message
+    }
+  }
+}
+
+function stopAudioRecordingInPage({ recordingId }) {
+  const recordings = window.__doomswarmAudioRecorders
+  const entry = recordings?.get?.(recordingId)
+
+  if (!entry) {
+    return Promise.resolve({
+      ok: false,
+      recordingId,
+      error: 'No active sound recording was found.'
+    })
+  }
+
+  function cleanup() {
+    recordings.delete(recordingId)
+    entry.stream?.getTracks?.().forEach((track) => track.stop())
+    entry.sourceStream?.getTracks?.().forEach((track) => track.stop())
+
+    try {
+      if (entry.video) {
+        entry.video.muted = entry.previousMuted
+        entry.video.volume = entry.previousVolume
+      }
+    } catch (error) {
+      // Restoring playback state is best effort.
+    }
+  }
+
+  return new Promise((resolve) => {
+    let settled = false
+    const finish = () => {
+      if (settled) {
+        return
+      }
+
+      settled = true
+
+      const mimeType = entry.recorder.mimeType || 'audio/webm'
+      const blob = new Blob(entry.chunks, { type: mimeType })
+      const reader = new FileReader()
+
+      reader.addEventListener('loadend', () => {
+        const dataUrl = typeof reader.result === 'string' ? reader.result : null
+
+        cleanup()
+        resolve({
+          ok: Boolean(dataUrl && blob.size > 0),
+          recordingId,
+          mimeType,
+          size: blob.size,
+          durationMs: Date.now() - entry.startedAt,
+          dataUrl,
+          error: blob.size > 0 ? null : 'Sound recording was empty.'
+        })
+      })
+      reader.addEventListener('error', () => {
+        cleanup()
+        resolve({
+          ok: false,
+          recordingId,
+          mimeType,
+          durationMs: Date.now() - entry.startedAt,
+          error: 'Failed to read the sound recording.'
+        })
+      })
+      reader.readAsDataURL(blob)
+    }
+
+    entry.recorder.addEventListener('stop', finish, { once: true })
+
+    try {
+      entry.recorder.requestData()
+      entry.recorder.stop()
+    } catch (error) {
+      cleanup()
+      resolve({
+        ok: false,
+        recordingId,
+        durationMs: Date.now() - entry.startedAt,
+        error: error.message
+      })
+    }
+
+    window.setTimeout(finish, 5_000)
+  })
 }
 
 function showSwipeVisualizer({ x, startY, endY }) {

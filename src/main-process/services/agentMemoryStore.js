@@ -218,6 +218,13 @@ export class AgentMemoryStore {
     return path.join(this.getAssetsDir(), `${timestamp}-${key}.png`)
   }
 
+  createAudioCapturePath({ screenId, videoKey } = {}) {
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-')
+    const key = String(videoKey || `screen-${screenId || 'unknown'}`).replace(/[^a-z0-9_-]+/gi, '-').slice(0, 80)
+
+    return path.join(this.getAssetsDir(), `${timestamp}-${key}.webm`)
+  }
+
   getDatabasePath() {
     return path.join(this.app.getPath('userData'), 'agent-memory.sqlite')
   }

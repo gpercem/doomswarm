@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import VideoDetailsModal, { buildVideoDetailsFromData } from './VideoDetailsModal.jsx'
 
 function formatDuration(seconds) {
   if (!Number.isFinite(seconds)) {
@@ -70,6 +71,7 @@ export default function ScreenDataPanels({ screens }) {
 function ScreenDataPanel({ screen }) {
   const data = screen.videoData
   const [copyState, setCopyState] = useState('Copy')
+  const [selectedDetails, setSelectedDetails] = useState(null)
 
   async function copyVideoData() {
     const text = JSON.stringify(getCopyPayload(screen), null, 2)
@@ -87,6 +89,19 @@ function ScreenDataPanel({ screen }) {
       setCopyState('Failed')
       window.setTimeout(() => setCopyState('Copy'), 1_500)
     }
+  }
+
+  function showVideoDetails() {
+    setSelectedDetails(buildVideoDetailsFromData({
+      data,
+      platformKey: screen.platformKey,
+      platformLabel: screen.label,
+      sourceRows: [
+        { label: 'Agent', value: screen.agentHandle || screen.agentName },
+        { label: 'Screen', value: screen.screenLabel }
+      ],
+      raw: getCopyPayload(screen)
+    }))
   }
 
   if (screen.videoDataError) {
@@ -120,9 +135,9 @@ function ScreenDataPanel({ screen }) {
       <p className="screen-data-title">{getDisplayTitle(data)}</p>
       <div className="screen-data-meta">
         <span>{data?.username || 'Unknown user'}</span>
-        <a href={data?.link || '#'} rel="noreferrer" target="_blank" title={data?.link || ''}>
-          Link
-        </a>
+        <button type="button" className="screen-data-link" onClick={showVideoDetails} disabled={!data}>
+          Details
+        </button>
       </div>
       <div className="screen-data-counts">
         <span>Likes {formatCount(data?.counts?.likes, data?.countText?.likes)}</span>
@@ -132,6 +147,7 @@ function ScreenDataPanel({ screen }) {
           <span>Plays {formatCount(data?.counts?.plays, data?.countText?.plays)}</span>
         ) : null}
       </div>
+      <VideoDetailsModal details={selectedDetails} onClose={() => setSelectedDetails(null)} />
     </>
   )
 }

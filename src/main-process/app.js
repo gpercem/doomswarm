@@ -14,6 +14,7 @@ import { PlatformStateStore } from './services/platformStateStore.js'
 import { registerGlobalPlatformShortcuts } from './services/shortcuts.js'
 import { createVideoAnalysisProvider } from './services/videoAnalysisProvider.js'
 import { WiroGrokClient } from './services/wiroGrokClient.js'
+import { WiroSpeechToTextClient } from './services/wiroSpeechToTextClient.js'
 import { createMainWindow } from './window/createMainWindow.js'
 
 const mainDir = path.dirname(fileURLToPath(import.meta.url))
@@ -29,7 +30,8 @@ export async function startApp() {
   const nicheStore = new NicheStore({ app })
   const geminiNicheClient = new GeminiNicheClient()
   const wiroGrokClient = new WiroGrokClient({ debugStore: aiDebugStore, modelStore: llmModelStore })
-  const videoAnalysisProvider = createVideoAnalysisProvider({ wiroGrokClient })
+  const wiroSpeechToTextClient = new WiroSpeechToTextClient({ debugStore: aiDebugStore })
+  const videoAnalysisProvider = createVideoAnalysisProvider({ wiroGrokClient, wiroSpeechToTextClient })
   const browserViewManager = new BrowserViewManager({
     getMainWindow: () => mainWindow,
     platformStateStore,

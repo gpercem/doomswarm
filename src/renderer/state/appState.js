@@ -9,6 +9,7 @@ export const INITIAL_APP_STATE = {
   aiDebugRequests: [],
   automation: {
     likeSimilarVideosToNiche: false,
+    useSoundRecording: false,
     nicheLikeSimilarityThreshold: 6
   },
   userNiche: {

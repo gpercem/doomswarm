@@ -2,27 +2,33 @@ const DEFAULT_PROVIDER_KEY = 'wiro-grok'
 const TASK_POLL_INTERVAL_MS = 2_000
 const TASK_TIMEOUT_MS = 300_000
 
-export function createVideoAnalysisProvider({ providerKey = process.env.DOOMSWARM_LLM_PROVIDER, wiroGrokClient }) {
+export function createVideoAnalysisProvider({
+  providerKey = process.env.DOOMSWARM_LLM_PROVIDER,
+  wiroGrokClient,
+  wiroSpeechToTextClient
+}) {
   const normalizedProviderKey = (providerKey || DEFAULT_PROVIDER_KEY).toLowerCase()
 
   if (normalizedProviderKey === 'wiro' || normalizedProviderKey === 'wiro-grok') {
-    return new WiroVideoAnalysisProvider({ wiroGrokClient })
+    return new WiroVideoAnalysisProvider({ wiroGrokClient, wiroSpeechToTextClient })
   }
 
   throw new Error(`Unknown video analysis provider: ${normalizedProviderKey}`)
 }
 
 class WiroVideoAnalysisProvider {
-  constructor({ wiroGrokClient }) {
+  constructor({ wiroGrokClient, wiroSpeechToTextClient = null }) {
     this.wiroGrokClient = wiroGrokClient
+    this.wiroSpeechToTextClient = wiroSpeechToTextClient
   }
 
   get key() {
     return this.wiroGrokClient.getModel().providerKey
   }
 
-  async analyzeVideo({ videoData, screenshotSheetPath, screenshotCount, userNiche }) {
-    const prompt = createVideoAnalysisPrompt({ videoData, screenshotCount, userNiche })
+  async analyzeVideo({ videoData, screenshotSheetPath, screenshotCount, userNiche, audioCapture }) {
+    const transcription = await this.transcribeAudioCapture(audioCapture)
+    const prompt = createVideoAnalysisPrompt({ videoData, screenshotCount, userNiche, transcription })
     const runResponse = await this.wiroGrokClient.runImage({
       prompt,
       inputImages: [screenshotSheetPath],
@@ -51,10 +57,97 @@ class WiroVideoAnalysisProvider {
       commentaryText: text,
       providerKey: this.key,
       providerResponse: {
+        transcription,
         runResponse,
         taskDetail
       }
     }
+  }
+
+  async transcribeAudioCapture(audioCapture) {
+    if (!audioCapture?.path) {
+      return audioCapture?.error
+        ? {
+            enabled: true,
+            available: false,
+            error: audioCapture.error
+          }
+        : null
+    }
+
+    if (!this.wiroSpeechToTextClient) {
+      return {
+        enabled: true,
+        available: false,
+        audioCapture,
+        error: 'Speech-to-text client is not configured.'
+      }
+    }
+
+    try {
+      const runResponse = await this.wiroSpeechToTextClient.runSpeechToText({
+        inputAudio: audioCapture.path
+      })
+      const taskDetail = await this.resolveSpeechTaskIfNeeded(runResponse)
+      const responseForParsing = taskDetail ?? runResponse
+      const rawText =
+        extractTranscriptText(responseForParsing) ??
+        (taskDetail ? await fetchTextOutput(taskDetail) : null) ??
+        extractTranscriptText(runResponse)
+      const text = normalizeTranscriptText(rawText)
+
+      return {
+        enabled: true,
+        available: Boolean(text),
+        text,
+        rawText,
+        audioCapture,
+        runResponse,
+        taskDetail,
+        error: text ? null : 'The STT task finished without readable transcript text.'
+      }
+    } catch (error) {
+      return {
+        enabled: true,
+        available: false,
+        audioCapture,
+        error: error.message
+      }
+    }
+  }
+
+  async resolveSpeechTaskIfNeeded(runResponse) {
+    const taskReference = getTaskReference(runResponse)
+
+    if (!taskReference || hasTranscriptOutput(runResponse)) {
+      return null
+    }
+
+    const startedAt = Date.now()
+    let latestDetail = null
+
+    while (Date.now() - startedAt < TASK_TIMEOUT_MS) {
+      await delay(TASK_POLL_INTERVAL_MS)
+      latestDetail = await this.wiroSpeechToTextClient.getTaskDetail(taskReference)
+
+      if (isFailedTask(latestDetail)) {
+        throw new Error(extractTranscriptText(latestDetail) ?? 'The speech-to-text task failed.')
+      }
+
+      if (isCompletedTask(latestDetail)) {
+        if (hasTranscriptOutput(latestDetail) || findFirstTextOutputFile(latestDetail)) {
+          return latestDetail
+        }
+
+        throw new Error('The speech-to-text task finished without readable output.')
+      }
+
+      if (!hasRunningTaskStatus(latestDetail) && hasTranscriptOutput(latestDetail)) {
+        return latestDetail
+      }
+    }
+
+    throw new Error('Timed out waiting for the speech-to-text task.')
   }
 
   async resolveTaskIfNeeded(runResponse) {
@@ -92,13 +185,15 @@ class WiroVideoAnalysisProvider {
   }
 }
 
-function createVideoAnalysisPrompt({ videoData, screenshotCount, userNiche }) {
+function createVideoAnalysisPrompt({ videoData, screenshotCount, userNiche, transcription }) {
   const targetNiche = normalizeUserNiche(userNiche)
   const promptVideoData = compactVideoDataForPrompt(videoData)
+  const transcriptText = normalizeTranscriptText(transcription?.text ?? transcription?.rawText)
+  const transcriptStatus = getTranscriptStatusForPrompt(transcription, transcriptText)
 
   return [
     'You are an unsentimental short-form video critic for a multi-agent watch history system.',
-    `You are given a contact sheet made from ${screenshotCount} screenshots sampled while the agent watched the video, plus extracted platform metadata.`,
+    `You are given a contact sheet made from ${screenshotCount} screenshots sampled while the agent watched the video, extracted platform metadata, and optionally a speech-to-text transcript from the same capture window.`,
     'Your job is to give an honest, evidence-based review, not encouragement. Most short-form videos are average or weak, but the scoring should still use the full 0-10 range when the evidence earns it.',
     'Score against competitive public short-form videos on YouTube Shorts, Instagram Reels, and TikTok. Use best-in-class videos as the benchmark only for scores of 8 or higher.',
     'Do not inflate scores because the video is clear, complete, familiar, pleasant, or professionally shot. A polished but ordinary video should still score around 5, while a video with a clear hook and one standout strength can score 6.',
@@ -109,7 +204,12 @@ function createVideoAnalysisPrompt({ videoData, screenshotCount, userNiche }) {
         video_metadata: {
           summary: 'One concise summary of the video.',
           niche: 'Primary niche/category.',
-          tone: 'Tone and pacing.'
+          tone: 'Tone and pacing.',
+          audio_transcript: {
+            available: false,
+            text: 'Transcript text if speech-to-text captured readable speech, otherwise empty string.',
+            status: 'available, unavailable, disabled, or failed.'
+          }
         },
         ranking_metrics: {
           creativity: 0,
@@ -163,10 +263,16 @@ function createVideoAnalysisPrompt({ videoData, screenshotCount, userNiche }) {
     '- 10 means almost perfectly aligned with the niche, audience, and repeatable content needs. Use rarely.',
     '- If no stored user niche is provided, set niche_similarity.score to 0, target_niche to an empty string, and explain that no user niche has been set.',
     'When writing summary, primary_hook, pattern_interrupts, and replication_idea, name specific visible evidence from the screenshots or metadata. If evidence is missing, say so plainly.',
+    'Use the transcript as first-class evidence when it is available: cite spoken claims, captions, hooks, or voiceover details that are not visible in the screenshots. If transcript is disabled, unavailable, failed, or empty, do not invent spoken content.',
+    'Set video_metadata.audio_transcript.available to true only when readable transcript text is provided. Copy the transcript text into video_metadata.audio_transcript.text, trimming only obvious boilerplate or repeated fragments.',
     'When writing niche_similarity.rationale and useful_content_angle, cite specific evidence from the screenshots or metadata and explain the fit to the stored user niche.',
     'Before finalizing, mentally compare the five ranking_metrics. If most are 6 or higher, make sure each 6 or 7 has concrete evidence. Lower only scores that lack evidence; do not compress every competent video back to 5. Treat 8 or higher as rare and requiring unusually strong evidence.',
     'Stored user niche:',
     targetNiche,
+    'Speech-to-text transcript status:',
+    transcriptStatus,
+    'Speech-to-text transcript:',
+    transcriptText || '',
     'Extracted platform metadata:',
     JSON.stringify(promptVideoData, null, 2)
   ].join('\n\n')
@@ -179,6 +285,140 @@ function normalizeUserNiche(userNiche) {
 
   return String(userNiche?.output ?? '').trim()
 }
+
+function getTranscriptStatusForPrompt(transcription, transcriptText) {
+  if (!transcription) {
+    return 'disabled'
+  }
+
+  if (transcription.error) {
+    return `failed: ${transcription.error}`
+  }
+
+  return transcriptText ? 'available' : 'unavailable'
+}
+
+function hasTranscriptOutput(value) {
+  return Boolean(extractTranscriptText(value))
+}
+
+function normalizeTranscriptText(value) {
+  if (!value || typeof value !== 'string') {
+    return ''
+  }
+
+  const trimmed = value.trim()
+
+  if (!trimmed) {
+    return ''
+  }
+
+  const parsed = parseMaybeJson(trimmed)
+  const parsedText = parsed ? extractTranscriptText(parsed) : null
+
+  return String(parsedText || trimmed)
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function extractTranscriptText(value, visited = new WeakSet()) {
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+
+    if (!trimmed) {
+      return null
+    }
+
+    const parsed = parseMaybeJson(trimmed)
+
+    return parsed ? extractTranscriptText(parsed, visited) ?? trimmed : trimmed
+  }
+
+  if (Array.isArray(value)) {
+    const parts = value.map((item) => extractTranscriptText(item, visited)).filter(Boolean)
+
+    return parts.length > 0 ? parts.join('\n') : null
+  }
+
+  if (!value || typeof value !== 'object') {
+    return null
+  }
+
+  if (visited.has(value)) {
+    return null
+  }
+
+  visited.add(value)
+
+  for (const key of [
+    'transcript',
+    'transcription',
+    'caption',
+    'captions',
+    'text',
+    'words',
+    'segments',
+    'utterances',
+    'debugoutput',
+    'output',
+    'response',
+    'message',
+    'raw'
+  ]) {
+    if (!Object.prototype.hasOwnProperty.call(value, key)) {
+      continue
+    }
+
+    const nested = extractTranscriptText(value[key], visited)
+
+    if (nested) {
+      return nested
+    }
+  }
+
+  for (const [key, child] of Object.entries(value)) {
+    if (TRANSCRIPT_IGNORED_KEYS.has(key.toLowerCase())) {
+      continue
+    }
+
+    if (!child || typeof child !== 'object') {
+      continue
+    }
+
+    const nested = extractTranscriptText(child, visited)
+
+    if (nested) {
+      return nested
+    }
+  }
+
+  return null
+}
+
+function parseMaybeJson(value) {
+  try {
+    return JSON.parse(value)
+  } catch {
+    return null
+  }
+}
+
+const TRANSCRIPT_IGNORED_KEYS = new Set([
+  'parameters',
+  'inputaudio',
+  'inputaudiourl',
+  'prompt',
+  'inputimage',
+  'inputall',
+  'inputimages',
+  'systeminstructions',
+  'user_id',
+  'session_id',
+  'taskreference',
+  'socketaccesstoken',
+  'media',
+  'categories'
+])
 
 function getTaskReference(value) {
   const found = findFirstObjectWithKey(value, ['taskid', 'tasktoken', 'socketaccesstoken'])
