@@ -1,0 +1,104 @@
+<h2>Design Direction for Doomswarm</h2>
+<p class="subtitle">Light UI, amber accent, fun-but-serious. Pick the direction that feels right.</p>
+
+<div class="cards">
+  <!-- Option A -->
+  <div class="card" data-choice="a" onclick="toggleSelect(this)">
+    <div class="card-image" style="padding:0;overflow:hidden;">
+      <div style="background:#FAFAFA;padding:20px;font-family:Inter,system-ui,sans-serif;">
+        <!-- Toolbar mock -->
+        <div style="background:#FFFFFF;border-bottom:3px solid #E67E22;padding:14px 20px;border-radius:10px 10px 0 0;display:flex;align-items:center;gap:14px;box-shadow:0 1px 3px rgba(0,0,0,0.06);">
+          <div style="width:36px;height:36px;background:linear-gradient(135deg,#E67E22,#D35400);border-radius:8px;display:grid;place-items:center;color:#fff;font-weight:900;font-size:15px;">D</div>
+          <div>
+            <div style="font-weight:800;font-size:15px;color:#1a1a2e;">Doomswarm</div>
+            <div style="font-size:11px;color:#8891a0;font-weight:600;">Ready. Add screens.</div>
+          </div>
+          <div style="margin-left:auto;display:flex;gap:8px;">
+            <div style="background:#E74C3C;color:#fff;padding:5px 12px;border-radius:6px;font-size:11px;font-weight:700;">+ Shorts</div>
+            <div style="background:#8B5CF6;color:#fff;padding:5px 12px;border-radius:6px;font-size:11px;font-weight:700;">+ Reels</div>
+          </div>
+        </div>
+        <!-- Content area -->
+        <div style="background:#F4F5F7;padding:30px;text-align:center;border-radius:0 0 10px 10px;">
+          <div style="font-size:22px;font-weight:800;color:#1a1a2e;">Log in first</div>
+          <div style="font-size:12px;color:#8891a0;margin-top:6px;">Choose a platform above to get started</div>
+          <div style="display:flex;gap:8px;justify-content:center;margin-top:16px;">
+            <div style="background:#fff;border:1.5px solid #E2E5EA;padding:8px 16px;border-radius:8px;font-size:11px;font-weight:700;color:#555;">Log in YouTube</div>
+            <div style="background:#fff;border:1.5px solid #E2E5EA;padding:8px 16px;border-radius:8px;font-size:11px;font-weight:700;color:#555;">Log in Instagram</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>A: Clean Modern</h3>
+      <p>Soft shadows, rounded corners, gentle gray backgrounds. Professional SaaS feel with amber accents. Approachable and polished — like Linear or Notion.</p>
+    </div>
+  </div>
+
+  <!-- Option B -->
+  <div class="card" data-choice="b" onclick="toggleSelect(this)">
+    <div class="card-image" style="padding:0;overflow:hidden;">
+      <div style="background:#F8F8F8;padding:20px;font-family:Inter,system-ui,sans-serif;">
+        <!-- Toolbar mock -->
+        <div style="background:#FFFFFF;border-bottom:3px solid #E67E22;padding:14px 20px;display:flex;align-items:center;gap:14px;border-radius:2px;">
+          <div style="width:36px;height:36px;background:#1a1a2e;border-radius:4px;display:grid;place-items:center;color:#E67E22;font-weight:900;font-size:16px;letter-spacing:-1px;">D</div>
+          <div>
+            <div style="font-weight:900;font-size:15px;color:#1a1a2e;letter-spacing:-0.3px;">DOOMSWARM</div>
+            <div style="font-size:11px;color:#6B7280;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;">Ready</div>
+          </div>
+          <div style="margin-left:auto;display:flex;gap:6px;">
+            <div style="background:#E74C3C;color:#fff;padding:6px 14px;border-radius:4px;font-size:11px;font-weight:800;letter-spacing:0.3px;">+ SHORTS</div>
+            <div style="background:#8B5CF6;color:#fff;padding:6px 14px;border-radius:4px;font-size:11px;font-weight:800;letter-spacing:0.3px;">+ REELS</div>
+          </div>
+        </div>
+        <!-- Content area -->
+        <div style="background:#FFFFFF;padding:30px;text-align:center;border-top:1px solid #E5E7EB;">
+          <div style="font-size:24px;font-weight:900;color:#1a1a2e;letter-spacing:-0.5px;">LOG IN FIRST</div>
+          <div style="font-size:12px;color:#6B7280;margin-top:8px;font-weight:600;">Choose a platform above to get started</div>
+          <div style="display:flex;gap:8px;justify-content:center;margin-top:16px;">
+            <div style="background:#1a1a2e;color:#fff;padding:8px 18px;border-radius:4px;font-size:11px;font-weight:800;letter-spacing:0.3px;">LOG IN YOUTUBE</div>
+            <div style="background:#1a1a2e;color:#fff;padding:8px 18px;border-radius:4px;font-size:11px;font-weight:800;letter-spacing:0.3px;">LOG IN INSTAGRAM</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>B: Bold Industrial</h3>
+      <p>Tighter corners, uppercase labels, strong type hierarchy, dark navy anchors. Confident and punchy — the app knows what it is and doesn't apologize. More Vercel/Stripe energy.</p>
+    </div>
+  </div>
+
+  <!-- Option C -->
+  <div class="card" data-choice="c" onclick="toggleSelect(this)">
+    <div class="card-image" style="padding:0;overflow:hidden;">
+      <div style="background:#FAF9F7;padding:20px;font-family:Inter,system-ui,sans-serif;">
+        <!-- Toolbar mock -->
+        <div style="background:#FFFFFF;border-left:4px solid #E67E22;padding:14px 20px;display:flex;align-items:center;gap:14px;border-radius:8px;box-shadow:0 1px 4px rgba(0,0,0,0.05);">
+          <div style="width:36px;height:36px;background:linear-gradient(135deg,#E67E22,#F39C12);border-radius:10px;display:grid;place-items:center;color:#fff;font-weight:900;font-size:14px;">D</div>
+          <div>
+            <div style="font-weight:800;font-size:15px;color:#1a1a2e;">Doomswarm</div>
+            <div style="font-size:11px;color:#9CA3AF;font-weight:600;">Ready to swarm</div>
+          </div>
+          <div style="margin-left:auto;display:flex;gap:8px;">
+            <div style="background:#FEF3E2;color:#D35400;padding:5px 12px;border-radius:20px;font-size:11px;font-weight:700;border:1.5px solid #F5D5A0;">2 Shorts</div>
+            <div style="background:#F3EEFF;color:#7C3AED;padding:5px 12px;border-radius:20px;font-size:11px;font-weight:700;border:1.5px solid #D4C5F9;">1 Reel</div>
+          </div>
+        </div>
+        <!-- Content area -->
+        <div style="padding:30px;text-align:center;">
+          <div style="display:inline-block;background:#FEF3E2;color:#D35400;padding:4px 12px;border-radius:20px;font-size:10px;font-weight:700;margin-bottom:12px;text-transform:uppercase;letter-spacing:0.5px;">Getting Started</div>
+          <div style="font-size:22px;font-weight:800;color:#1a1a2e;">Log in first</div>
+          <div style="font-size:12px;color:#9CA3AF;margin-top:6px;">Choose a platform to begin your doom session</div>
+          <div style="display:flex;gap:8px;justify-content:center;margin-top:16px;">
+            <div style="background:#fff;border:1.5px solid #E5E7EB;padding:8px 16px;border-radius:8px;font-size:11px;font-weight:700;color:#374151;display:flex;align-items:center;gap:6px;"><span style="color:#E74C3C;">&#9654;</span> YouTube</div>
+            <div style="background:#fff;border:1.5px solid #E5E7EB;padding:8px 16px;border-radius:8px;font-size:11px;font-weight:700;color:#374151;display:flex;align-items:center;gap:6px;"><span style="color:#8B5CF6;">&#9634;</span> Instagram</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>C: Warm Playful</h3>
+      <p>Pill-shaped badges, warm off-white background, amber-tinted highlights, left-accent borders. Friendly and expressive — like a well-designed indie app. More personality, uses amber throughout.</p>
+    </div>
+  </div>
+</div>

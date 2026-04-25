@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Doomswarm Design System — Foundations</title>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Outfit', sans-serif; background: #F0F1F3; color: #1a1a2e; padding: 40px; }
+  h1 { font-size: 32px; font-weight: 800; letter-spacing: -0.5px; margin-bottom: 8px; }
+  .page-sub { font-size: 14px; color: #6B7280; margin-bottom: 48px; }
+  h2 { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.2px; color: #9CA3AF; margin-bottom: 20px; border-bottom: 1px solid #E5E7EB; padding-bottom: 8px; }
+  .section { margin-bottom: 56px; }
+
+  /* Color swatches */
+  .color-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
+  .swatch { border-radius: 4px; overflow: hidden; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.06); }
+  .swatch-color { height: 72px; }
+  .swatch-info { padding: 10px 12px; }
+  .swatch-name { font-size: 12px; font-weight: 700; color: #1a1a2e; }
+  .swatch-hex { font-size: 11px; color: #6B7280; font-weight: 500; margin-top: 2px; }
+  .color-group-label { font-size: 12px; font-weight: 700; color: #6B7280; margin-bottom: 10px; margin-top: 20px; }
+  .color-group-label:first-child { margin-top: 0; }
+
+  /* Type scale */
+  .type-row { display: flex; align-items: baseline; gap: 24px; padding: 14px 0; border-bottom: 1px solid #F0F1F3; }
+  .type-meta { min-width: 160px; display: flex; flex-direction: column; gap: 2px; }
+  .type-label { font-size: 11px; font-weight: 700; color: #9CA3AF; text-transform: uppercase; letter-spacing: 0.5px; }
+  .type-detail { font-size: 11px; color: #6B7280; }
+  .type-sample { color: #1a1a2e; }
+
+  /* Spacing */
+  .spacing-row { display: flex; align-items: center; gap: 16px; margin-bottom: 8px; }
+  .spacing-bar { height: 24px; background: #E67E22; border-radius: 2px; opacity: 0.8; }
+  .spacing-label { font-size: 12px; font-weight: 600; color: #6B7280; min-width: 80px; }
+  .spacing-val { font-size: 11px; color: #9CA3AF; font-weight: 500; min-width: 40px; }
+
+  /* Radius + Shadow */
+  .token-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 16px; }
+  .token-card { background: #fff; padding: 20px; text-align: center; }
+  .token-name { font-size: 11px; font-weight: 700; color: #9CA3AF; text-transform: uppercase; letter-spacing: 0.5px; margin-top: 12px; }
+  .token-value { font-size: 11px; color: #6B7280; margin-top: 2px; }
+  .radius-demo { width: 64px; height: 64px; background: #E5E7EB; margin: 0 auto; }
+  .shadow-demo { width: 80px; height: 56px; background: #fff; margin: 0 auto; border-radius: 4px; }
+</style>
+</head>
+<body>
+
+<h1>Doomswarm Design Foundations</h1>
+<p class="page-sub">Color palette, typography, spacing, radii, and elevation tokens.</p>
+
+<!-- COLORS -->
+<div class="section">
+  <h2>Color Palette</h2>
+
+  <div class="color-group-label">Brand</div>
+  <div class="color-grid">
+    <div class="swatch"><div class="swatch-color" style="background:#E67E22;"></div><div class="swatch-info"><div class="swatch-name">Amber 500</div><div class="swatch-hex">#E67E22 — Primary</div></div></div>
+    <div class="swatch"><div class="swatch-color" style="background:#D35400;"></div><div class="swatch-info"><div class="swatch-name">Amber 600</div><div class="swatch-hex">#D35400 — Hover/Active</div></div></div>
+    <div class="swatch"><div class="swatch-color" style="background:#FEF3E2;"></div><div class="swatch-info"><div class="swatch-name">Amber 50</div><div class="swatch-hex">#FEF3E2 — Tint/BG</div></div></div>
+    <div class="swatch"><div class="swatch-color" style="background:#F5D5A0;"></div><div class="swatch-info"><div class="swatch-name">Amber 200</div><div class="swatch-hex">#F5D5A0 — Border</div></div></div>
+  </div>
+
+  <div class="color-group-label">Platform</div>
+  <div class="color-grid">
+    <div class="swatch"><div class="swatch-color" style="background:#E74C3C;"></div><div class="swatch-info"><div class="swatch-name">YouTube Red</div><div class="swatch-hex">#E74C3C</div></div></div>
+    <div class="swatch"><div class="swatch-color" style="background:#FDECEA;"></div><div class="swatch-info"><div class="swatch-name">YouTube Tint</div><div class="swatch-hex">#FDECEA</div></div></div>
+    <div class="swatch"><div class="swatch-color" style="background:#8B5CF6;"></div><div class="swatch-info"><div class="swatch-name">Instagram Purple</div><div class="swatch-hex">#8B5CF6</div></div></div>
+    <div class="swatch"><div class="swatch-color" style="background:#F3EEFF;"></div><div class="swatch-info"><div class="swatch-name">Instagram Tint</div><div class="swatch-hex">#F3EEFF</div></div></div>
+  </div>
+
+  <div class="color-group-label">Neutral</div>
+  <div class="color-grid">
+    <div class="swatch"><div class="swatch-color" style="background:#FFFFFF;"></div><div class="swatch-info"><div class="swatch-name">White</div><div class="swatch-hex">#FFFFFF — Surface</div></div></div>
+    <div class="swatch"><div class="swatch-color" style="background:#F8F8F8;"></div><div class="swatch-info"><div class="swatch-name">Gray 50</div><div class="swatch-hex">#F8F8F8 — Canvas</div></div></div>
+    <div class="swatch"><div class="swatch-color" style="background:#F0F1F3;"></div><div class="swatch-info"><div class="swatch-name">Gray 100</div><div class="swatch-hex">#F0F1F3 — Muted BG</div></div></div>
+    <div class="swatch"><div class="swatch-color" style="background:#E5E7EB;"></div><div class="swatch-info"><div class="swatch-name">Gray 200</div><div class="swatch-hex">#E5E7EB — Border</div></div></div>
+    <div class="swatch"><div class="swatch-color" style="background:#9CA3AF;"></div><div class="swatch-info"><div class="swatch-name">Gray 400</div><div class="swatch-hex">#9CA3AF — Muted text</div></div></div>
+    <div class="swatch"><div class="swatch-color" style="background:#6B7280;"></div><div class="swatch-info"><div class="swatch-name">Gray 500</div><div class="swatch-hex">#6B7280 — Secondary text</div></div></div>
+    <div class="swatch"><div class="swatch-color" style="background:#374151;"></div><div class="swatch-info"><div class="swatch-name">Gray 700</div><div class="swatch-hex">#374151 — Body text</div></div></div>
+    <div class="swatch"><div class="swatch-color" style="background:#1a1a2e;"></div><div class="swatch-info"><div class="swatch-name">Navy 900</div><div class="swatch-hex">#1a1a2e — Headings</div></div></div>
+  </div>
+
+  <div class="color-group-label">Semantic</div>
+  <div class="color-grid">
+    <div class="swatch"><div class="swatch-color" style="background:#10B981;"></div><div class="swatch-info"><div class="swatch-name">Success</div><div class="swatch-hex">#10B981</div></div></div>
+    <div class="swatch"><div class="swatch-color" style="background:#ECFDF5;"></div><div class="swatch-info"><div class="swatch-name">Success Tint</div><div class="swatch-hex">#ECFDF5</div></div></div>
+    <div class="swatch"><div class="swatch-color" style="background:#EF4444;"></div><div class="swatch-info"><div class="swatch-name">Danger</div><div class="swatch-hex">#EF4444</div></div></div>
+    <div class="swatch"><div class="swatch-color" style="background:#FEF2F2;"></div><div class="swatch-info"><div class="swatch-name">Danger Tint</div><div class="swatch-hex">#FEF2F2</div></div></div>
+  </div>
+</div>
+
+<!-- TYPOGRAPHY -->
+<div class="section">
+  <h2>Typography Scale</h2>
+  <div style="background:#fff;border-radius:4px;padding:24px;">
+    <div class="type-row">
+      <div class="type-meta"><span class="type-label">Display</span><span class="type-detail">32px / 800 / -0.5px</span></div>
+      <div class="type-sample" style="font-size:32px;font-weight:800;letter-spacing:-0.5px;">DOOMSWARM</div>
+    </div>
+    <div class="type-row">
+      <div class="type-meta"><span class="type-label">Heading 1</span><span class="type-detail">24px / 800 / -0.5px</span></div>
+      <div class="type-sample" style="font-size:24px;font-weight:800;letter-spacing:-0.5px;">Log In First</div>
+    </div>
+    <div class="type-row">
+      <div class="type-meta"><span class="type-label">Heading 2</span><span class="type-detail">18px / 700 / -0.3px</span></div>
+      <div class="type-sample" style="font-size:18px;font-weight:700;letter-spacing:-0.3px;">Platform Settings</div>
+    </div>
+    <div class="type-row">
+      <div class="type-meta"><span class="type-label">Body</span><span class="type-detail">14px / 500 / 0</span></div>
+      <div class="type-sample" style="font-size:14px;font-weight:500;">Choose a platform above, finish login in the browser area, then add screens.</div>
+    </div>
+    <div class="type-row">
+      <div class="type-meta"><span class="type-label">Label</span><span class="type-detail">11px / 700 / uppercase / 0.5px</span></div>
+      <div class="type-sample" style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;">YOUTUBE: 3 SCREENS</div>
+    </div>
+    <div class="type-row">
+      <div class="type-meta"><span class="type-label">Caption</span><span class="type-detail">12px / 600 / 0</span></div>
+      <div class="type-sample" style="font-size:12px;font-weight:600;color:#6B7280;">Ctrl+Y to add Shorts</div>
+    </div>
+  </div>
+</div>
+
+<!-- SPACING -->
+<div class="section">
+  <h2>Spacing Scale</h2>
+  <div style="background:#fff;border-radius:4px;padding:24px;">
+    <div class="spacing-row"><span class="spacing-label">4px</span><div class="spacing-bar" style="width:16px;"></div><span class="spacing-val">xs</span></div>
+    <div class="spacing-row"><span class="spacing-label">8px</span><div class="spacing-bar" style="width:32px;"></div><span class="spacing-val">sm</span></div>
+    <div class="spacing-row"><span class="spacing-label">12px</span><div class="spacing-bar" style="width:48px;"></div><span class="spacing-val">md</span></div>
+    <div class="spacing-row"><span class="spacing-label">16px</span><div class="spacing-bar" style="width:64px;"></div><span class="spacing-val">lg</span></div>
+    <div class="spacing-row"><span class="spacing-label">20px</span><div class="spacing-bar" style="width:80px;"></div><span class="spacing-val">xl</span></div>
+    <div class="spacing-row"><span class="spacing-label">32px</span><div class="spacing-bar" style="width:128px;"></div><span class="spacing-val">2xl</span></div>
+    <div class="spacing-row"><span class="spacing-label">48px</span><div class="spacing-bar" style="width:192px;"></div><span class="spacing-val">3xl</span></div>
+  </div>
+</div>
+
+<!-- RADIUS + SHADOW -->
+<div class="section">
+  <h2>Border Radius</h2>
+  <div class="token-grid">
+    <div class="token-card" style="border-radius:4px;border:1px solid #E5E7EB;">
+      <div class="radius-demo" style="border-radius:2px;"></div>
+      <div class="token-name">Sharp</div>
+      <div class="token-value">2px — inputs, tags</div>
+    </div>
+    <div class="token-card" style="border-radius:4px;border:1px solid #E5E7EB;">
+      <div class="radius-demo" style="border-radius:4px;"></div>
+      <div class="token-name">Default</div>
+      <div class="token-value">4px — buttons, cards</div>
+    </div>
+    <div class="token-card" style="border-radius:4px;border:1px solid #E5E7EB;">
+      <div class="radius-demo" style="border-radius:8px;"></div>
+      <div class="token-name">Rounded</div>
+      <div class="token-value">8px — modals, panels</div>
+    </div>
+    <div class="token-card" style="border-radius:4px;border:1px solid #E5E7EB;">
+      <div class="radius-demo" style="border-radius:9999px;"></div>
+      <div class="token-name">Full</div>
+      <div class="token-value">9999px — pills, badges</div>
+    </div>
+  </div>
+</div>
+
+<div class="section">
+  <h2>Elevation / Shadows</h2>
+  <div class="token-grid">
+    <div class="token-card" style="border-radius:4px;border:1px solid #E5E7EB;">
+      <div class="shadow-demo" style="box-shadow:none;border:1px solid #E5E7EB;"></div>
+      <div class="token-name">None</div>
+      <div class="token-value">Border only</div>
+    </div>
+    <div class="token-card" style="border-radius:4px;border:1px solid #E5E7EB;">
+      <div class="shadow-demo" style="box-shadow:0 1px 3px rgba(0,0,0,0.06);"></div>
+      <div class="token-name">Low</div>
+      <div class="token-value">0 1px 3px 0.06</div>
+    </div>
+    <div class="token-card" style="border-radius:4px;border:1px solid #E5E7EB;">
+      <div class="shadow-demo" style="box-shadow:0 4px 12px rgba(0,0,0,0.08);"></div>
+      <div class="token-name">Medium</div>
+      <div class="token-value">0 4px 12px 0.08</div>
+    </div>
+    <div class="token-card" style="border-radius:4px;border:1px solid #E5E7EB;">
+      <div class="shadow-demo" style="box-shadow:0 8px 24px rgba(0,0,0,0.12);"></div>
+      <div class="token-name">High</div>
+      <div class="token-value">0 8px 24px 0.12</div>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

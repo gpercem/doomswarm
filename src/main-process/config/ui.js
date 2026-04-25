@@ -21,7 +21,7 @@ export const MAIN_WINDOW_OPTIONS = {
   minWidth: 800,
   minHeight: 600,
   title: 'Doomswarm',
-  backgroundColor: '#0b0d10'
+  backgroundColor: '#F8F8F8'
 }
 
 export const AUTO_SCROLL_INTERVAL_MS = 10_000
