@@ -5,6 +5,12 @@ export const electronApi = {
   startLogin: (platform) => ipcRenderer.invoke('start-login', platform),
   confirmLogin: (platform) => ipcRenderer.invoke('confirm-login', platform),
   addView: (platform) => ipcRenderer.invoke('add-view', platform),
+  grabVideoData: () => ipcRenderer.invoke('grab-video-data'),
+  runWiroText: (prompt, options) => ipcRenderer.invoke('wiro-run-text', prompt, options),
+  runWiroImage: (request) => ipcRenderer.invoke('wiro-run-image', request),
+  getWiroTaskDetail: (taskReference) => ipcRenderer.invoke('wiro-task-detail', taskReference),
+  cancelWiroTask: (taskReference) => ipcRenderer.invoke('wiro-cancel-task', taskReference),
+  killWiroTask: (taskReference) => ipcRenderer.invoke('wiro-kill-task', taskReference),
   onAppStateChanged: (callback) => {
     const listener = (_event, state) => callback(state)
 

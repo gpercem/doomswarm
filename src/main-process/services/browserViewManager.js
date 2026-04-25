@@ -2,6 +2,7 @@ import { BrowserView, session } from 'electron'
 import { MOBILE_USER_AGENT, PLATFORM_ORDER, PLATFORMS, getPlatform } from '../config/platforms.js'
 import { getLoginViewBounds, getScreenViewBounds } from '../view/layout.js'
 import { getPlatformKeyFromInput } from './shortcuts.js'
+import { getVideoDataExtractorScript } from './videoDataExtractors.js'
 
 export class BrowserViewManager {
   constructor({ getMainWindow, platformStateStore }) {
@@ -128,9 +129,47 @@ export class BrowserViewManager {
         continue
       }
 
-      webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Down' })
-      webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Down' })
-      webContents.sendInputEvent({ type: 'mouseWheel', deltaY: 850, x: 10, y: 10 })
+      this.swipeToNextItem(view)
+    }
+  }
+
+  async grabVideoData() {
+    const capturedAt = new Date().toISOString()
+    const screens = await Promise.all(
+      this.screenViews.map(async ({ platformKey, view }, index) => {
+        const { webContents } = view
+
+        if (webContents.isDestroyed()) {
+          return {
+            index,
+            platformKey,
+            capturedAt,
+            error: 'The screen is no longer available.'
+          }
+        }
+
+        try {
+          return {
+            index,
+            platformKey,
+            capturedAt,
+            data: await webContents.executeJavaScript(getVideoDataExtractorScript(platformKey), true)
+          }
+        } catch (error) {
+          return {
+            index,
+            platformKey,
+            capturedAt,
+            error: error.message
+          }
+        }
+      })
+    )
+
+    return {
+      capturedAt,
+      totalScreens: screens.length,
+      screens
     }
   }
 
@@ -195,6 +234,46 @@ export class BrowserViewManager {
 
       event.preventDefault()
       this.addPlatformView(platformKey)
+    })
+  }
+
+  swipeToNextItem(view) {
+    const { webContents } = view
+    const { width, height } = view.getBounds()
+    const x = Math.max(12, Math.round(width / 2))
+    const startY = Math.max(20, Math.round(height * 0.76))
+    const endY = Math.max(10, Math.round(height * 0.24))
+    const steps = 6
+
+    try {
+      webContents.sendInputEvent({ type: 'gestureScrollBegin', x, y: startY })
+
+      for (let step = 1; step <= steps; step += 1) {
+        const progress = step / steps
+        const y = Math.round(startY + (endY - startY) * progress)
+
+        webContents.sendInputEvent({
+          type: 'gestureScrollUpdate',
+          x,
+          y,
+          deltaY: Math.round((height / steps) * 0.52),
+          hasPreciseScrollingDeltas: true,
+          canScroll: true
+        })
+      }
+
+      webContents.sendInputEvent({ type: 'gestureScrollEnd', x, y: endY })
+    } catch (error) {
+      console.warn('Swipe gesture input failed; falling back to wheel input:', error)
+    }
+
+    webContents.sendInputEvent({
+      type: 'mouseWheel',
+      x,
+      y: endY,
+      deltaY: Math.max(650, Math.round(height * 0.9)),
+      hasPreciseScrollingDeltas: true,
+      canScroll: true
     })
   }
 

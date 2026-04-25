@@ -8,6 +8,7 @@ import { BrowserViewManager } from './services/browserViewManager.js'
 import { registerIpcHandlers } from './services/ipc.js'
 import { PlatformStateStore } from './services/platformStateStore.js'
 import { registerGlobalPlatformShortcuts } from './services/shortcuts.js'
+import { WiroGrokClient } from './services/wiroGrokClient.js'
 import { createMainWindow } from './window/createMainWindow.js'
 
 const mainDir = path.dirname(fileURLToPath(import.meta.url))
@@ -18,6 +19,7 @@ export async function startApp() {
   let scrollTimer = null
 
   const platformStateStore = new PlatformStateStore({ app, platforms: PLATFORMS })
+  const wiroGrokClient = new WiroGrokClient()
   const browserViewManager = new BrowserViewManager({
     getMainWindow: () => mainWindow,
     platformStateStore
@@ -41,7 +43,7 @@ export async function startApp() {
   await app.whenReady()
   platformStateStore.load()
   createAppMenu(browserViewManager)
-  registerIpcHandlers(ipcMain, browserViewManager)
+  registerIpcHandlers(ipcMain, browserViewManager, wiroGrokClient)
   await openMainWindow()
   registerGlobalPlatformShortcuts(globalShortcut, browserViewManager)
 

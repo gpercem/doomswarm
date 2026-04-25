@@ -26,6 +26,13 @@ export function createAppMenu(browserViewManager) {
           click: () => {
             browserViewManager.reloadAllViews()
           }
+        },
+        {
+          label: 'Log current video data',
+          accelerator: 'CommandOrControl+Shift+D',
+          click: async () => {
+            console.log(JSON.stringify(await browserViewManager.grabVideoData(), null, 2))
+          }
         }
       ]
     },
