@@ -2,11 +2,17 @@ import { app, BrowserWindow, globalShortcut, ipcMain } from 'electron'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { PLATFORMS } from './config/platforms.js'
+import { AgentMemoryStore } from './services/agentMemoryStore.js'
+import { AiDebugStore } from './services/aiDebugStore.js'
 import { createAppMenu } from './services/appMenu.js'
 import { BrowserViewManager } from './services/browserViewManager.js'
+import { GeminiNicheClient } from './services/geminiNicheClient.js'
 import { registerIpcHandlers } from './services/ipc.js'
+import { LlmModelStore } from './services/llmModelStore.js'
+import { NicheStore } from './services/nicheStore.js'
 import { PlatformStateStore } from './services/platformStateStore.js'
 import { registerGlobalPlatformShortcuts } from './services/shortcuts.js'
+import { createVideoAnalysisProvider } from './services/videoAnalysisProvider.js'
 import { WiroGrokClient } from './services/wiroGrokClient.js'
 import { createMainWindow } from './window/createMainWindow.js'
 
@@ -17,11 +23,24 @@ export async function startApp() {
   let mainWindow = null
 
   const platformStateStore = new PlatformStateStore({ app, platforms: PLATFORMS })
-  const wiroGrokClient = new WiroGrokClient()
+  const memoryStore = new AgentMemoryStore({ app })
+  const aiDebugStore = new AiDebugStore()
+  const llmModelStore = new LlmModelStore({ app })
+  const nicheStore = new NicheStore({ app })
+  const geminiNicheClient = new GeminiNicheClient()
+  const wiroGrokClient = new WiroGrokClient({ debugStore: aiDebugStore, modelStore: llmModelStore })
+  const videoAnalysisProvider = createVideoAnalysisProvider({ wiroGrokClient })
   const browserViewManager = new BrowserViewManager({
     getMainWindow: () => mainWindow,
-    platformStateStore
+    platformStateStore,
+    memoryStore,
+    videoAnalysisProvider,
+    aiDebugStore,
+    llmModelStore,
+    nicheStore,
+    geminiNicheClient
   })
+  aiDebugStore.setOnChange(() => browserViewManager.broadcastState())
 
   async function openMainWindow() {
     mainWindow = await createMainWindow({
@@ -40,8 +59,11 @@ export async function startApp() {
 
   await app.whenReady()
   platformStateStore.load()
+  memoryStore.load()
+  llmModelStore.load()
+  nicheStore.load()
   createAppMenu(browserViewManager)
-  registerIpcHandlers(ipcMain, browserViewManager, wiroGrokClient)
+  registerIpcHandlers(ipcMain, browserViewManager, wiroGrokClient, aiDebugStore)
   await openMainWindow()
   registerGlobalPlatformShortcuts(globalShortcut, browserViewManager)
 
@@ -55,6 +77,7 @@ export async function startApp() {
     globalShortcut.unregisterAll()
 
     browserViewManager.removeAllViews()
+    memoryStore.close()
   })
 
   app.on('window-all-closed', () => {

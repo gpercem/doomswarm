@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import Bedroom from './renderer/components/Bedroom.jsx'
+import DebugTab from './renderer/components/DebugTab.jsx'
 import Library from './renderer/components/Library.jsx'
 import Toolbar from './renderer/components/Toolbar.jsx'
 import { useAppState } from './renderer/hooks/useAppState.js'
@@ -20,8 +21,10 @@ export default function App() {
       <div className="app-body">
         {activeTab === 'bedroom' ? (
           <Bedroom screens={appState.screens} focusedScreenId={appState.focusedScreenId} />
+        ) : activeTab === 'library' ? (
+          <Library memories={appState.memories} userNiche={appState.userNiche} />
         ) : (
-          <Library />
+          <DebugTab requests={appState.aiDebugRequests} />
         )}
       </div>
     </main>

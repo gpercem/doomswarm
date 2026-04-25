@@ -1,14 +1,32 @@
 import { BrowserView, BrowserWindow, session } from 'electron'
+import { createAgentIdentity } from '../config/agentIdentity.js'
+import { AGENT_MEMORY, getDefaultScreenshotCount } from '../config/agentMemory.js'
 import { MOBILE_USER_AGENT, PLATFORM_ORDER, PLATFORMS, getPlatform } from '../config/platforms.js'
 import { AUTO_SCROLL_INTERVAL_MS, WARMUP_VISIBLE_MS } from '../config/ui.js'
 import { getLoginViewBounds, getScreenLayoutItems } from '../view/layout.js'
+import { createScreenshotContactSheet } from './screenshotContactSheet.js'
 import { getPlatformKeyFromInput } from './shortcuts.js'
 import { getVideoDataExtractorScript } from './videoDataExtractors.js'
 
 export class BrowserViewManager {
-  constructor({ getMainWindow, platformStateStore }) {
+  constructor({
+    getMainWindow,
+    platformStateStore,
+    memoryStore,
+    videoAnalysisProvider,
+    aiDebugStore,
+    llmModelStore,
+    nicheStore,
+    geminiNicheClient
+  }) {
     this.getMainWindow = getMainWindow
     this.platformStateStore = platformStateStore
+    this.memoryStore = memoryStore
+    this.videoAnalysisProvider = videoAnalysisProvider
+    this.aiDebugStore = aiDebugStore
+    this.llmModelStore = llmModelStore
+    this.nicheStore = nicheStore
+    this.geminiNicheClient = geminiNicheClient
     this.activeLoginPlatform = null
     this.loginView = null
     this.screenViews = []
@@ -41,6 +59,9 @@ export class BrowserViewManager {
       screens: this.screenViews.map((screenView, index) => ({
         id: screenView.id,
         index,
+        agentName: screenView.agentName,
+        agentNumber: screenView.agentNumber,
+        agentHandle: screenView.agentHandle,
         platformKey: screenView.platformKey,
         label: PLATFORMS[screenView.platformKey].label,
         screenLabel: PLATFORMS[screenView.platformKey].screenLabel,
@@ -48,10 +69,20 @@ export class BrowserViewManager {
         lastScrolledAt: screenView.lastScrolledAt,
         nextScrollAt: screenView.nextScrollAt,
         scrollCount: screenView.scrollCount,
+        isPaused: Boolean(screenView.isPaused),
+        pausedAt: screenView.pausedAt,
+        agentStatus: getAgentStatus(screenView),
+        memoryStatus: screenView.memoryStatus,
+        memoryError: screenView.memoryError,
+        memoryCount: screenView.memoryCount,
         dataBounds: screenView.dataBounds,
         videoData: screenView.videoData ?? null,
         videoDataError: screenView.videoDataError ?? null
       })),
+      memories: this.memoryStore ? this.memoryStore.listMemories({ limit: 200 }) : [],
+      aiDebugRequests: this.aiDebugStore ? this.aiDebugStore.listRequests() : [],
+      llm: this.llmModelStore?.getSnapshot() ?? null,
+      userNiche: this.nicheStore?.getSnapshot() ?? null,
       totalScreens: this.screenViews.length
     }
   }
@@ -117,8 +148,10 @@ export class BrowserViewManager {
     this.removeLoginView()
 
     const view = this.createBrowserView(platform)
+    const identity = createAgentIdentity(new Set(this.screenViews.map((screenView) => screenView.agentHandle)))
     const screenView = {
       id: this.nextScreenId,
+      ...identity,
       platformKey,
       view,
       dataBounds: null,
@@ -130,6 +163,13 @@ export class BrowserViewManager {
       lastScrolledAt: null,
       nextScrollAt: Date.now() + AUTO_SCROLL_INTERVAL_MS,
       scrollCount: 0,
+      isPaused: false,
+      pausedAt: null,
+      memoryStatus: 'warming',
+      memoryError: null,
+      memoryCount: 0,
+      lastCapturedVideoKey: null,
+      memoryCaptureRunning: false,
       scrollTimer: null
     }
 
@@ -157,6 +197,7 @@ export class BrowserViewManager {
       this.closeWarmupWindow(screenView)
 
       screenView.warmingUp = false
+      screenView.memoryStatus = 'watching'
       if (!mainWindow.isDestroyed() && !view.webContents.isDestroyed()) {
         const [windowWidth, windowHeight] = mainWindow.getContentSize()
         const layoutItems = getScreenLayoutItems(this.screenViews.length, windowWidth, windowHeight)
@@ -168,6 +209,7 @@ export class BrowserViewManager {
 
       this.tileViews()
       this.refreshVideoDataForScreen(screenView)
+      this.applyAgentPlaybackState(screenView)
     }, WARMUP_VISIBLE_MS)
 
     return this.getAppState()
@@ -195,7 +237,7 @@ export class BrowserViewManager {
     const { platformKey, view } = screenView
     const { webContents } = view
 
-    if (webContents.isDestroyed() || screenView.warmingUp) {
+    if (webContents.isDestroyed() || screenView.warmingUp || screenView.isPaused) {
       return false
     }
 
@@ -222,12 +264,24 @@ export class BrowserViewManager {
       return
     }
 
+    if (screenView.isPaused) {
+      screenView.nextScrollAt = null
+      return
+    }
+
     const delay = Math.max(1_000, Math.round(delayMs))
 
     screenView.nextScrollAt = Date.now() + delay
     screenView.scrollTimer = setTimeout(() => {
-      this.scrollScreenView(screenView)
-      this.scheduleNextScroll(screenView, AUTO_SCROLL_INTERVAL_MS)
+      this.runAgentWatchCycle(screenView)
+        .catch((error) => {
+          screenView.memoryStatus = 'error'
+          screenView.memoryError = error.message
+          console.warn('Agent watch cycle failed:', error)
+        })
+        .finally(() => {
+          this.scheduleNextScroll(screenView, AUTO_SCROLL_INTERVAL_MS)
+        })
     }, delay)
   }
 
@@ -309,6 +363,235 @@ export class BrowserViewManager {
     return result
   }
 
+  listMemories({ limit } = {}) {
+    return this.memoryStore ? this.memoryStore.listMemories({ limit }) : []
+  }
+
+  async analyzeScreenMemory(screenId, options = {}) {
+    const screenView = this.screenViews.find((candidate) => candidate.id === screenId)
+
+    if (!screenView) {
+      throw new Error(`Unknown screen: ${screenId}`)
+    }
+
+    return this.captureMemoryForScreen(screenView, options)
+  }
+
+  setLlmModel(modelKey) {
+    this.llmModelStore?.setSelectedModelKey(modelKey)
+    this.broadcastState()
+
+    return this.getAppState()
+  }
+
+  async generateUserNiche(payload) {
+    if (!this.geminiNicheClient || !this.nicheStore) {
+      throw new Error('Niche analysis is not available.')
+    }
+
+    const analysis = await this.geminiNicheClient.analyze(payload)
+
+    this.nicheStore.setAnalysis(analysis)
+    this.broadcastState()
+
+    return this.getAppState()
+  }
+
+  clearUserNiche() {
+    this.nicheStore?.clear()
+    this.broadcastState()
+
+    return this.getAppState()
+  }
+
+  async runAgentWatchCycle(screenView) {
+    if (!this.screenViews.includes(screenView) || screenView.view.webContents.isDestroyed()) {
+      return false
+    }
+
+    if (screenView.warmingUp || screenView.isPaused) {
+      return false
+    }
+
+    await this.captureMemoryForScreen(screenView).catch((error) => {
+      screenView.memoryStatus = 'error'
+      screenView.memoryError = error.message
+      this.broadcastState()
+      console.warn(`Failed to capture memory for screen ${screenView.id}:`, error)
+    })
+
+    if (screenView.isPaused) {
+      return false
+    }
+
+    return this.scrollScreenView(screenView)
+  }
+
+  async captureMemoryForScreen(screenView, options = {}) {
+    if (!this.memoryStore) {
+      throw new Error('Agent memory store is not available.')
+    }
+
+    if (screenView.memoryCaptureRunning) {
+      return null
+    }
+
+    const { view, platformKey } = screenView
+
+    if (view.webContents.isDestroyed()) {
+      throw new Error('The screen is no longer available.')
+    }
+
+    screenView.memoryCaptureRunning = true
+    screenView.memoryStatus = 'capturing'
+    screenView.memoryError = null
+    screenView.nextScrollAt = null
+    this.broadcastState()
+
+    try {
+      await this.refreshVideoDataForScreen(screenView, false)
+
+      const videoData = screenView.videoData ?? { platform: platformKey }
+      const videoKey = getVideoMemoryKey({ platformKey, videoData })
+
+      if (!options.force && screenView.lastCapturedVideoKey === videoKey) {
+        screenView.memoryStatus = 'watching'
+        return null
+      }
+
+      screenView.lastCapturedVideoKey = videoKey
+
+      const screenshotCount = normalizeScreenshotCount(options.screenshotCount)
+      const screenshots = await this.captureScreenshotsUntilMediaEnds(screenView, screenshotCount)
+      const screenshotSheetPath = this.memoryStore.createScreenshotSheetPath({
+        screenId: screenView.id,
+        videoKey
+      })
+      const contactSheet = await createScreenshotContactSheet({
+        screenshots,
+        outputPath: screenshotSheetPath,
+        columns: AGENT_MEMORY.contactSheetColumns
+      })
+      const memory = this.memoryStore.insertMemory({
+        screenId: screenView.id,
+        agentIndex: this.screenViews.indexOf(screenView),
+        platformKey,
+        platformLabel: PLATFORMS[platformKey]?.label ?? platformKey,
+        videoKey,
+        videoLink: videoData?.link ?? videoData?.canonicalUrl ?? videoData?.pageUrl ?? null,
+        videoTitle: videoData?.title ?? videoData?.caption ?? null,
+        videoUsername: videoData?.username ?? null,
+        videoDurationSeconds: Number.isFinite(videoData?.durationSeconds) ? videoData.durationSeconds : null,
+        videoData,
+        screenshotCount: screenshots.length,
+        screenshotSheetPath,
+        providerKey: this.videoAnalysisProvider?.key ?? null,
+        providerResponse: { contactSheet },
+        status: this.videoAnalysisProvider ? 'analyzing' : 'captured'
+      })
+
+      screenView.memoryCount += 1
+      screenView.memoryStatus = this.videoAnalysisProvider ? 'analyzing' : 'watching'
+      this.broadcastState()
+
+      if (this.videoAnalysisProvider) {
+        this.analyzeMemoryInBackground(memory, { videoData, screenshotSheetPath, screenshotCount: screenshots.length })
+      }
+
+      return memory
+    } finally {
+      screenView.memoryCaptureRunning = false
+
+      if (screenView.memoryStatus === 'capturing') {
+        screenView.memoryStatus = 'watching'
+      }
+    }
+  }
+
+  async analyzeMemoryInBackground(memory, analysisInput) {
+    try {
+      const analysis = await this.videoAnalysisProvider.analyzeVideo(analysisInput)
+
+      this.memoryStore.updateMemory(memory.id, {
+        commentary: analysis.commentary,
+        commentaryText: analysis.commentaryText,
+        providerKey: analysis.providerKey,
+        providerResponse: analysis.providerResponse,
+        status: 'complete',
+        error: null
+      })
+    } catch (error) {
+      this.memoryStore.updateMemory(memory.id, {
+        status: 'analysis_failed',
+        error: error.message
+      })
+      console.warn(`Video analysis failed for memory ${memory.id}:`, error)
+    } finally {
+      const screenView = this.screenViews.find((candidate) => candidate.id === memory.screenId)
+
+      if (screenView?.memoryStatus === 'analyzing') {
+        screenView.memoryStatus = 'watching'
+      }
+
+      this.broadcastState()
+    }
+  }
+
+  async captureScreenshotsUntilMediaEnds(screenView, screenshotCount) {
+    const screenshots = []
+    const firstState = await this.getPlaybackState(screenView)
+    const watchMs = getCaptureWatchMs(firstState)
+    const delayMs =
+      screenshotCount <= 1
+        ? 0
+        : Math.max(AGENT_MEMORY.minCaptureDelayMs, Math.round(watchMs / Math.max(1, screenshotCount - 1)))
+    let previousTime = Number.isFinite(firstState?.currentTime) ? firstState.currentTime : null
+
+    for (let index = 0; index < screenshotCount; index += 1) {
+      screenshots.push(await this.captureScreenshotSample(screenView))
+
+      if (index === screenshotCount - 1) {
+        break
+      }
+
+      await delay(delayMs)
+
+      const state = await this.getPlaybackState(screenView)
+      const currentTime = Number.isFinite(state?.currentTime) ? state.currentTime : null
+      const wrappedToStart = previousTime !== null && currentTime !== null && currentTime + 0.75 < previousTime
+
+      if (state?.ended || wrappedToStart) {
+        break
+      }
+
+      previousTime = currentTime
+    }
+
+    return screenshots
+  }
+
+  async captureScreenshotSample(screenView) {
+    const image = await screenView.view.webContents.capturePage()
+    const size = image.getSize()
+    const shouldResize = size.width > AGENT_MEMORY.screenshotMaxWidth
+    const normalizedImage = shouldResize ? image.resize({ width: AGENT_MEMORY.screenshotMaxWidth }) : image
+    const normalizedSize = normalizedImage.getSize()
+
+    return {
+      dataUrl: normalizedImage.toDataURL(),
+      width: normalizedSize.width,
+      height: normalizedSize.height
+    }
+  }
+
+  async getPlaybackState(screenView) {
+    if (screenView.view.webContents.isDestroyed()) {
+      return null
+    }
+
+    return screenView.view.webContents.executeJavaScript(GET_PLAYBACK_STATE_SCRIPT, true).catch(() => null)
+  }
+
   setFocusedScreen({ screenId, bounds } = {}) {
     const exists = screenId != null && this.screenViews.some((screenView) => screenView.id === screenId)
 
@@ -318,6 +601,68 @@ export class BrowserViewManager {
     this.broadcastState()
 
     return this.getAppState()
+  }
+
+  pauseAgent(screenId) {
+    const screenView = this.findScreenView(screenId)
+
+    if (!screenView || screenView.isPaused) {
+      return this.getAppState()
+    }
+
+    screenView.isPaused = true
+    screenView.pausedAt = Date.now()
+    screenView.nextScrollAt = null
+    this.clearScreenScrollTimer(screenView)
+    this.applyAgentPlaybackState(screenView)
+    this.broadcastState()
+
+    return this.getAppState()
+  }
+
+  resumeAgent(screenId) {
+    const screenView = this.findScreenView(screenId)
+
+    if (!screenView || !screenView.isPaused) {
+      return this.getAppState()
+    }
+
+    screenView.isPaused = false
+    screenView.pausedAt = null
+    this.applyAgentPlaybackState(screenView)
+    this.scheduleNextScroll(screenView, AUTO_SCROLL_INTERVAL_MS)
+    this.broadcastState()
+
+    return this.getAppState()
+  }
+
+  retireAgent(screenId) {
+    const screenView = this.findScreenView(screenId)
+
+    if (!screenView) {
+      return this.getAppState()
+    }
+
+    this.clearScreenScrollTimer(screenView)
+    this.closeWarmupWindow(screenView)
+    this.removeBrowserView(screenView.view)
+    this.screenViews = this.screenViews.filter((candidate) => candidate !== screenView)
+
+    if (this.focusedScreenId === screenView.id) {
+      this.focusedScreenId = null
+      this.focusedScreenBounds = null
+    }
+
+    this.tileViews()
+    this.broadcastState()
+
+    return this.getAppState()
+  }
+
+  findScreenView(screenId) {
+    const numericScreenId = Number(screenId)
+
+    return this.screenViews.find((screenView) => screenView.id === numericScreenId)
   }
 
   getParkedBoundsFor(visibleBounds, windowWidth, windowHeight) {
@@ -426,6 +771,7 @@ export class BrowserViewManager {
     const scheduleRefresh = () => {
       setTimeout(() => {
         this.refreshVideoDataForScreen(screenView)
+        this.applyAgentPlaybackState(screenView)
       }, 1_000)
     }
 
@@ -682,6 +1028,18 @@ export class BrowserViewManager {
     }
   }
 
+  applyAgentPlaybackState(screenView) {
+    const { view } = screenView
+
+    if (view.webContents.isDestroyed()) {
+      return
+    }
+
+    view.webContents
+      .executeJavaScript(getAgentPlaybackScript({ paused: Boolean(screenView.isPaused) }), true)
+      .catch(() => {})
+  }
+
   removeBrowserView(view) {
     const mainWindow = this.getMainWindow()
 
@@ -718,6 +1076,46 @@ const KEEP_VISIBLE_SCRIPT = `(${(() => {
   } catch (error) { /* noop */ }
 }).toString()})()`
 
+const GET_PLAYBACK_STATE_SCRIPT = `(${(() => {
+  function visibleScore(element) {
+    if (!element) {
+      return 0
+    }
+
+    const rect = element.getBoundingClientRect()
+    const width = Math.max(0, Math.min(rect.right, window.innerWidth) - Math.max(rect.left, 0))
+    const height = Math.max(0, Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, 0))
+
+    return width * height
+  }
+
+  const video = [...document.querySelectorAll('video')]
+    .map((candidate) => ({ video: candidate, score: visibleScore(candidate) }))
+    .filter(({ score }) => score > 0)
+    .sort((a, b) => b.score - a.score)[0]?.video ?? document.querySelector('video')
+
+  if (!video) {
+    return {
+      found: false,
+      capturedAt: new Date().toISOString(),
+      pageUrl: window.location.href
+    }
+  }
+
+  return {
+    found: true,
+    capturedAt: new Date().toISOString(),
+    pageUrl: window.location.href,
+    currentTime: Number.isFinite(video.currentTime) ? video.currentTime : null,
+    duration: Number.isFinite(video.duration) ? video.duration : null,
+    ended: Boolean(video.ended),
+    paused: Boolean(video.paused),
+    playbackRate: Number.isFinite(video.playbackRate) ? video.playbackRate : null,
+    readyState: video.readyState,
+    currentSrc: video.currentSrc || video.src || null
+  }
+}).toString()})()`
+
 function sanitizeBounds(bounds) {
   return {
     x: Math.round(Number(bounds.x) || 0),
@@ -727,12 +1125,123 @@ function sanitizeBounds(bounds) {
   }
 }
 
+function normalizeScreenshotCount(value) {
+  const parsed = Number.parseInt(value ?? getDefaultScreenshotCount(), 10)
+
+  if (!Number.isFinite(parsed)) {
+    return getDefaultScreenshotCount()
+  }
+
+  return Math.min(AGENT_MEMORY.maxScreenshotCount, Math.max(AGENT_MEMORY.minScreenshotCount, parsed))
+}
+
+function getCaptureWatchMs(playbackState) {
+  const duration = Number(playbackState?.duration)
+  const currentTime = Number(playbackState?.currentTime)
+  const playbackRate = Math.max(0.25, Math.abs(Number(playbackState?.playbackRate) || 1))
+
+  if (Number.isFinite(duration) && duration > 0) {
+    const remainingSeconds = Number.isFinite(currentTime) ? Math.max(0.5, duration - currentTime) : duration
+
+    return Math.min(AGENT_MEMORY.maxWatchMs, Math.max(AGENT_MEMORY.minCaptureDelayMs, (remainingSeconds * 1_000) / playbackRate))
+  }
+
+  return AGENT_MEMORY.fallbackWatchMs
+}
+
+function getVideoMemoryKey({ platformKey, videoData }) {
+  const stablePart =
+    videoData?.videoId ??
+    videoData?.shortcode ??
+    videoData?.link ??
+    videoData?.canonicalUrl ??
+    videoData?.media?.currentSrc ??
+    videoData?.pageUrl ??
+    'unknown-video'
+
+  return `${platformKey}:${stablePart}`
+}
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
 function getSwipeToNextScript({ x, startY, endY, deltaY }) {
   return `(${dispatchSwipeToNext.toString()})(${JSON.stringify({ x, startY, endY, deltaY })})`
 }
 
 function getSwipeVisualizerScript({ x, startY, endY }) {
   return `(${showSwipeVisualizer.toString()})(${JSON.stringify({ x, startY, endY })})`
+}
+
+function getAgentPlaybackScript({ paused }) {
+  return `(${setAgentPlaybackState.toString()})(${JSON.stringify({ paused })})`
+}
+
+function getAgentStatus(screenView) {
+  if (screenView.isPaused) {
+    return 'paused'
+  }
+
+  if (screenView.warmingUp) {
+    return 'warming'
+  }
+
+  return 'running'
+}
+
+function setAgentPlaybackState({ paused }) {
+  const layerId = '__doomswarm_agent_pause_overlay'
+  const existingLayer = document.getElementById(layerId)
+  const videos = [...document.querySelectorAll('video')]
+
+  if (!paused) {
+    existingLayer?.remove()
+
+    const visibleVideo = videos
+      .map((video) => {
+        const rect = video.getBoundingClientRect()
+        const width = Math.max(0, Math.min(rect.right, window.innerWidth) - Math.max(rect.left, 0))
+        const height = Math.max(0, Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, 0))
+
+        return { video, score: width * height }
+      })
+      .sort((a, b) => b.score - a.score)[0]?.video
+
+    visibleVideo?.play?.().catch?.(() => {})
+
+    return true
+  }
+
+  for (const video of videos) {
+    video.pause?.()
+  }
+
+  if (!existingLayer) {
+    const layer = document.createElement('div')
+
+    layer.id = layerId
+    layer.textContent = 'PAUSED'
+    layer.style.cssText = [
+      'position:fixed',
+      'left:50%',
+      'top:18px',
+      'transform:translateX(-50%)',
+      'z-index:2147483647',
+      'padding:8px 14px',
+      'border-radius:999px',
+      'background:rgba(10,10,20,.86)',
+      'color:#fff',
+      'font:700 12px/1.2 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif',
+      'letter-spacing:.08em',
+      'box-shadow:0 10px 28px rgba(0,0,0,.28)',
+      'pointer-events:none'
+    ].join(';')
+
+    document.documentElement.append(layer)
+  }
+
+  return true
 }
 
 function showSwipeVisualizer({ x, startY, endY }) {

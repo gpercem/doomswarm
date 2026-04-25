@@ -1,20 +1,13 @@
 import path from 'node:path'
 import { Blob } from 'node:buffer'
 import { readFile } from 'node:fs/promises'
+import { DEFAULT_WIRO_MODEL_KEY, getWiroModel } from '../config/wiroModels.js'
 
-const WIRO_RUN_URL = 'https://api.wiro.ai/v1/Run/xai/grok-4-1-fast'
+const WIRO_API_URL = 'https://api.wiro.ai/v1'
 const WIRO_TASK_DETAIL_URL = 'https://api.wiro.ai/v1/Task/Detail'
 const WIRO_TASK_CANCEL_URL = 'https://api.wiro.ai/v1/Task/Cancel'
 const WIRO_TASK_KILL_URL = 'https://api.wiro.ai/v1/Task/Kill'
 const MAX_INPUT_IMAGES = 20
-
-const DEFAULT_RUN_OPTIONS = {
-  reasoning: false,
-  webSearch: false,
-  maxOutputTokens: 65536,
-  temperature: 1,
-  topP: 1
-}
 
 const IMAGE_CONTENT_TYPES = new Map([
   ['.apng', 'image/apng'],
@@ -27,8 +20,11 @@ const IMAGE_CONTENT_TYPES = new Map([
 ])
 
 export class WiroGrokClient {
-  constructor({ apiKey = process.env.WIRO_API_KEY } = {}) {
+  constructor({ apiKey = process.env.WIRO_API_KEY, debugStore = null, modelStore = null } = {}) {
     this.apiKey = apiKey
+    this.debugStore = debugStore
+    this.modelStore = modelStore
+    this.taskDebugRequestIds = new Map()
   }
 
   async runText(prompt, options = {}) {
@@ -42,24 +38,72 @@ export class WiroGrokClient {
   async run({ prompt, inputImages = [], options = {} }) {
     const normalizedPrompt = normalizePrompt(prompt)
     const normalizedImages = normalizeInputImages(inputImages)
+    const model = this.getModel(options.modelKey)
+    const runOptions = getRunOptions(model, options)
+    const debugRequestId = this.debugStore?.beginRequest({
+      provider: model.providerKey,
+      kind: normalizedImages.length ? 'image' : 'text',
+      prompt: normalizedPrompt,
+      inputImages: normalizedImages,
+      options: {
+        ...runOptions,
+        modelKey: model.key
+      }
+    })
     const formData = new FormData()
 
-    for (const inputImage of normalizedImages) {
-      await appendInputImage(formData, inputImage)
+    try {
+      for (const inputImage of normalizedImages) {
+        await appendInputImage(formData, inputImage, model.inputFileField)
+      }
+
+      appendRunOptions(formData, normalizedPrompt, runOptions, model)
+
+      const data = await this.postJson(getRunUrl(model), {
+        headers: this.getApiHeaders(),
+        body: formData
+      })
+      const taskReference = getTaskReference(data)
+
+      if (debugRequestId) {
+        if (taskReference) {
+          this.rememberTaskDebugRequest(taskReference, debugRequestId)
+        }
+
+        this.debugStore.completeRequest(debugRequestId, { response: data, taskReference })
+        attachDebugRequestId(data, debugRequestId)
+      }
+
+      return data
+    } catch (error) {
+      if (debugRequestId) {
+        this.debugStore.failRequest(debugRequestId, error)
+      }
+
+      throw error
     }
-
-    appendRunOptions(formData, normalizedPrompt, options)
-
-    return this.postJson(WIRO_RUN_URL, {
-      headers: this.getApiHeaders(),
-      body: formData
-    })
   }
 
   async getTaskDetail(taskReference) {
+    const normalizedTaskReference = normalizeTaskDetailReference(taskReference)
+    const debugRequestId = this.getTaskDebugRequestId(normalizedTaskReference)
+
     return this.postJson(WIRO_TASK_DETAIL_URL, {
       headers: this.getJsonHeaders(),
-      body: JSON.stringify(normalizeTaskReference(taskReference))
+      body: JSON.stringify(normalizedTaskReference)
+    }).then((data) => {
+      if (debugRequestId) {
+        this.debugStore?.appendTaskDetail(debugRequestId, data)
+        attachDebugRequestId(data, debugRequestId)
+      }
+
+      return data
+    }).catch((error) => {
+      if (debugRequestId) {
+        this.debugStore?.failRequest(debugRequestId, error)
+      }
+
+      throw error
     })
   }
 
@@ -98,6 +142,14 @@ export class WiroGrokClient {
     return this.apiKey
   }
 
+  getSelectedModelKey() {
+    return this.modelStore?.getSelectedModelKey() ?? DEFAULT_WIRO_MODEL_KEY
+  }
+
+  getModel(modelKey) {
+    return getWiroModel(modelKey ?? this.getSelectedModelKey())
+  }
+
   async postJson(url, init) {
     const response = await fetch(url, {
       method: 'POST',
@@ -113,6 +165,24 @@ export class WiroGrokClient {
     }
 
     return data
+  }
+
+  rememberTaskDebugRequest(taskReference, debugRequestId) {
+    for (const key of getTaskReferenceKeys(taskReference)) {
+      this.taskDebugRequestIds.set(key, debugRequestId)
+    }
+  }
+
+  getTaskDebugRequestId(taskReference) {
+    for (const key of getTaskReferenceKeys(taskReference)) {
+      const debugRequestId = this.taskDebugRequestIds.get(key)
+
+      if (debugRequestId) {
+        return debugRequestId
+      }
+    }
+
+    return null
   }
 }
 
@@ -153,9 +223,9 @@ function normalizeInputImages(inputImages) {
   })
 }
 
-async function appendInputImage(formData, inputImage) {
+async function appendInputImage(formData, inputImage, inputFileField) {
   if (inputImage.url) {
-    formData.append('inputImage', inputImage.url)
+    formData.append(inputFileField, inputImage.url)
     return
   }
 
@@ -163,25 +233,44 @@ async function appendInputImage(formData, inputImage) {
   const bytes = await readFile(filePath)
   const contentType = IMAGE_CONTENT_TYPES.get(path.extname(filePath).toLowerCase()) ?? 'application/octet-stream'
 
-  formData.append('inputImage', new Blob([bytes], { type: contentType }), path.basename(filePath))
+  formData.append(inputFileField, new Blob([bytes], { type: contentType }), path.basename(filePath))
 }
 
-function appendRunOptions(formData, prompt, options) {
-  const runOptions = {
-    ...DEFAULT_RUN_OPTIONS,
-    ...options
-  }
+function getRunOptions(model, options) {
+  const { modelKey, ...customOptions } = options
 
+  return {
+    ...model.defaultOptions,
+    ...customOptions
+  }
+}
+
+function appendRunOptions(formData, prompt, runOptions, model) {
   formData.append('prompt', prompt)
-  formData.append('reasoning', String(Boolean(runOptions.reasoning)))
-  formData.append('webSearch', String(Boolean(runOptions.webSearch)))
-  formData.append('maxOutputTokens', String(runOptions.maxOutputTokens))
-  formData.append('temperature', String(runOptions.temperature))
-  formData.append('topP', String(runOptions.topP))
 
-  if (runOptions.callbackUrl) {
-    formData.append('callbackUrl', String(runOptions.callbackUrl))
+  for (const optionField of model.optionFields) {
+    if (!shouldAppendOption(runOptions[optionField])) {
+      continue
+    }
+
+    formData.append(optionField, serializeRunOption(runOptions[optionField]))
   }
+}
+
+function getRunUrl(model) {
+  return `${WIRO_API_URL}${model.runPath}`
+}
+
+function shouldAppendOption(value) {
+  return value !== undefined && value !== null && value !== ''
+}
+
+function serializeRunOption(value) {
+  if (typeof value === 'boolean') {
+    return String(value)
+  }
+
+  return String(value)
 }
 
 function normalizeTaskReference(taskReference) {
@@ -206,6 +295,102 @@ function normalizeTaskReference(taskReference) {
   }
 
   throw new Error('A taskid, tasktoken, or socketaccesstoken is required.')
+}
+
+function normalizeTaskDetailReference(taskReference) {
+  if (typeof taskReference === 'string' || typeof taskReference === 'number') {
+    return { taskid: String(taskReference) }
+  }
+
+  if (!taskReference || typeof taskReference !== 'object') {
+    throw new Error('A taskid, tasktoken, or socketaccesstoken is required.')
+  }
+
+  if (taskReference.taskid) {
+    return { taskid: String(taskReference.taskid) }
+  }
+
+  if (taskReference.tasktoken) {
+    return { tasktoken: String(taskReference.tasktoken) }
+  }
+
+  if (taskReference.socketaccesstoken) {
+    return { tasktoken: String(taskReference.socketaccesstoken) }
+  }
+
+  throw new Error('A taskid, tasktoken, or socketaccesstoken is required.')
+}
+
+function getTaskReference(value) {
+  const found = findFirstObjectWithKey(value, ['taskid', 'tasktoken', 'socketaccesstoken'])
+
+  if (!found) {
+    return null
+  }
+
+  if (found.taskid) {
+    return { taskid: String(found.taskid) }
+  }
+
+  if (found.tasktoken) {
+    return { tasktoken: String(found.tasktoken) }
+  }
+
+  return { socketaccesstoken: String(found.socketaccesstoken) }
+}
+
+function getTaskReferenceKeys(taskReference) {
+  if (!taskReference || typeof taskReference !== 'object') {
+    return []
+  }
+
+  const keys = ['taskid', 'tasktoken', 'socketaccesstoken']
+    .filter((key) => taskReference[key])
+    .map((key) => `${key}:${String(taskReference[key])}`)
+
+  if (taskReference.socketaccesstoken) {
+    keys.push(`tasktoken:${String(taskReference.socketaccesstoken)}`)
+  }
+
+  return keys
+}
+
+function findFirstObjectWithKey(value, keys, visited = new WeakSet()) {
+  if (!value || typeof value !== 'object') {
+    return null
+  }
+
+  if (visited.has(value)) {
+    return null
+  }
+
+  visited.add(value)
+
+  if (keys.some((key) => Object.prototype.hasOwnProperty.call(value, key))) {
+    return value
+  }
+
+  for (const child of Object.values(value)) {
+    const found = findFirstObjectWithKey(child, keys, visited)
+
+    if (found) {
+      return found
+    }
+  }
+
+  return null
+}
+
+function attachDebugRequestId(data, debugRequestId) {
+  if (!data || typeof data !== 'object') {
+    return
+  }
+
+  Object.defineProperty(data, '__doomswarmDebugRequestId', {
+    value: debugRequestId,
+    enumerable: false,
+    configurable: true
+  })
 }
 
 function isHttpUrl(value) {

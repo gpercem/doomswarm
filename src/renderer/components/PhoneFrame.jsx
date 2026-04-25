@@ -3,17 +3,12 @@ import { forwardRef } from 'react'
 const PhoneFrame = forwardRef(function PhoneFrame({ focusedScreen }, screenAreaRef) {
   return (
     <div className="phone-frame-wrap">
-      <div className="phone-frame">
+      <div className="phone-frame" aria-label="iPhone 17 frame">
         <div className="phone-side phone-side-power" aria-hidden="true" />
         <div className="phone-side phone-side-volume-up" aria-hidden="true" />
         <div className="phone-side phone-side-volume-down" aria-hidden="true" />
 
         <div className="phone-bezel">
-          <div className="phone-notch" aria-hidden="true">
-            <span className="phone-notch-camera" />
-            <span className="phone-notch-speaker" />
-          </div>
-
           <div className="phone-screen-area" ref={screenAreaRef}>
             {!focusedScreen && (
               <div className="phone-screen-empty">
@@ -24,6 +19,7 @@ const PhoneFrame = forwardRef(function PhoneFrame({ focusedScreen }, screenAreaR
                 </div>
               </div>
             )}
+            {focusedScreen?.isPaused ? <div className="phone-screen-paused">Paused</div> : null}
           </div>
 
           <div className="phone-home-indicator" aria-hidden="true" />

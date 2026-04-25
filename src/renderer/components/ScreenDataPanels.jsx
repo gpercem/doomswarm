@@ -34,6 +34,9 @@ function getCopyPayload(screen) {
     screen: {
       id: screen.id,
       index: screen.index,
+      agentName: screen.agentName,
+      agentNumber: screen.agentNumber,
+      agentHandle: screen.agentHandle,
       platformKey: screen.platformKey,
       label: screen.label,
       screenLabel: screen.screenLabel
