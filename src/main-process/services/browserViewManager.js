@@ -1,6 +1,6 @@
 import { BrowserView, session } from 'electron'
 import { MOBILE_USER_AGENT, PLATFORM_ORDER, PLATFORMS, getPlatform } from '../config/platforms.js'
-import { getLoginViewBounds, getScreenViewBounds } from '../view/layout.js'
+import { getLoginViewBounds, getScreenLayoutItems } from '../view/layout.js'
 import { getPlatformKeyFromInput } from './shortcuts.js'
 import { getVideoDataExtractorScript } from './videoDataExtractors.js'
 
@@ -11,6 +11,7 @@ export class BrowserViewManager {
     this.activeLoginPlatform = null
     this.loginView = null
     this.screenViews = []
+    this.nextScreenId = 1
   }
 
   getAppState() {
@@ -33,6 +34,16 @@ export class BrowserViewManager {
           ]
         })
       ),
+      screens: this.screenViews.map((screenView, index) => ({
+        id: screenView.id,
+        index,
+        platformKey: screenView.platformKey,
+        label: PLATFORMS[screenView.platformKey].label,
+        screenLabel: PLATFORMS[screenView.platformKey].screenLabel,
+        dataBounds: screenView.dataBounds,
+        videoData: screenView.videoData ?? null,
+        videoDataError: screenView.videoDataError ?? null
+      })),
       totalScreens: this.screenViews.length
     }
   }
@@ -98,14 +109,26 @@ export class BrowserViewManager {
     this.removeLoginView()
 
     const view = this.createBrowserView(platform)
+    const screenView = {
+      id: this.nextScreenId,
+      platformKey,
+      view,
+      dataBounds: null,
+      videoData: null,
+      videoDataError: null
+    }
+
+    this.nextScreenId += 1
     this.attachPlatformShortcuts(view)
-    this.screenViews.push({ platformKey, view })
+    this.attachVideoDataRefresh(screenView)
+    this.screenViews.push(screenView)
     mainWindow.addBrowserView(view)
     this.tileViews()
     this.broadcastState()
 
     try {
       await view.webContents.loadURL(platform.viewUrl)
+      this.refreshVideoDataForScreen(screenView)
     } catch (error) {
       console.error(`Failed to load ${platform.label}:`, error)
     }
@@ -122,42 +145,61 @@ export class BrowserViewManager {
   }
 
   scrollAllViews() {
-    for (const { view } of this.screenViews) {
+    for (const { platformKey, view } of this.screenViews) {
       const { webContents } = view
 
       if (webContents.isDestroyed()) {
         continue
       }
 
-      this.swipeToNextItem(view)
+      this.swipeToNextItem(view, platformKey).catch((error) => {
+        console.warn('Swipe input failed:', error)
+      })
     }
+
+    setTimeout(() => {
+      this.refreshVideoData()
+    }, 3_500)
   }
 
   async grabVideoData() {
     const capturedAt = new Date().toISOString()
     const screens = await Promise.all(
-      this.screenViews.map(async ({ platformKey, view }, index) => {
+      this.screenViews.map(async (screenView, index) => {
+        const { platformKey, view } = screenView
         const { webContents } = view
 
         if (webContents.isDestroyed()) {
+          screenView.videoDataError = 'The screen is no longer available.'
+
           return {
             index,
+            id: screenView.id,
             platformKey,
             capturedAt,
-            error: 'The screen is no longer available.'
+            error: screenView.videoDataError
           }
         }
 
         try {
+          const data = await webContents.executeJavaScript(getVideoDataExtractorScript(platformKey), true)
+          screenView.videoData = data
+          screenView.videoDataError = data?.error ?? null
+
           return {
             index,
+            id: screenView.id,
             platformKey,
             capturedAt,
-            data: await webContents.executeJavaScript(getVideoDataExtractorScript(platformKey), true)
+            data,
+            error: data?.error ?? null
           }
         } catch (error) {
+          screenView.videoDataError = error.message
+
           return {
             index,
+            id: screenView.id,
             platformKey,
             capturedAt,
             error: error.message
@@ -166,11 +208,15 @@ export class BrowserViewManager {
       })
     )
 
-    return {
+    const result = {
       capturedAt,
       totalScreens: screens.length,
       screens
     }
+
+    this.broadcastState()
+
+    return result
   }
 
   tileViews() {
@@ -192,16 +238,19 @@ export class BrowserViewManager {
       return
     }
 
-    const viewBounds = getScreenViewBounds(this.screenViews.length, windowWidth, windowHeight)
+    const layoutItems = getScreenLayoutItems(this.screenViews.length, windowWidth, windowHeight)
 
     this.screenViews.forEach(({ view }, index) => {
       if (view.webContents.isDestroyed()) {
         return
       }
 
-      view.setBounds(viewBounds[index])
+      this.screenViews[index].dataBounds = layoutItems[index].dataBounds
+      view.setBounds(layoutItems[index].viewBounds)
       view.setAutoResize({ width: false, height: false })
     })
+
+    this.broadcastState()
   }
 
   removeLoginView() {
@@ -237,43 +286,166 @@ export class BrowserViewManager {
     })
   }
 
-  swipeToNextItem(view) {
-    const { webContents } = view
-    const { width, height } = view.getBounds()
-    const x = Math.max(12, Math.round(width / 2))
-    const startY = Math.max(20, Math.round(height * 0.76))
-    const endY = Math.max(10, Math.round(height * 0.24))
-    const steps = 6
-
-    try {
-      webContents.sendInputEvent({ type: 'gestureScrollBegin', x, y: startY })
-
-      for (let step = 1; step <= steps; step += 1) {
-        const progress = step / steps
-        const y = Math.round(startY + (endY - startY) * progress)
-
-        webContents.sendInputEvent({
-          type: 'gestureScrollUpdate',
-          x,
-          y,
-          deltaY: Math.round((height / steps) * 0.52),
-          hasPreciseScrollingDeltas: true,
-          canScroll: true
-        })
-      }
-
-      webContents.sendInputEvent({ type: 'gestureScrollEnd', x, y: endY })
-    } catch (error) {
-      console.warn('Swipe gesture input failed; falling back to wheel input:', error)
+  attachVideoDataRefresh(screenView) {
+    const scheduleRefresh = () => {
+      setTimeout(() => {
+        this.refreshVideoDataForScreen(screenView)
+      }, 1_000)
     }
 
-    webContents.sendInputEvent({
-      type: 'mouseWheel',
+    screenView.view.webContents.on('did-finish-load', scheduleRefresh)
+    screenView.view.webContents.on('did-navigate-in-page', scheduleRefresh)
+  }
+
+  async refreshVideoData() {
+    await Promise.all(this.screenViews.map((screenView) => this.refreshVideoDataForScreen(screenView, false)))
+    this.broadcastState()
+  }
+
+  async refreshVideoDataForScreen(screenView, shouldBroadcast = true) {
+    const { platformKey, view } = screenView
+
+    if (view.webContents.isDestroyed()) {
+      return
+    }
+
+    try {
+      const data = await view.webContents.executeJavaScript(getVideoDataExtractorScript(platformKey), true)
+
+      screenView.videoData = data
+      screenView.videoDataError = data?.error ?? null
+    } catch (error) {
+      screenView.videoDataError = error.message
+    }
+
+    if (shouldBroadcast) {
+      this.broadcastState()
+    }
+  }
+
+  async swipeToNextItem(view, platformKey) {
+    const { webContents } = view
+    const { width, height } = view.getBounds()
+    const x = Math.max(12, Math.round(width * 0.45))
+    const startY = Math.max(20, Math.round(height * 0.68))
+    const endY = Math.max(10, Math.round(height * 0.36))
+    const wheelDelta = Math.max(480, Math.round(height * 0.62))
+
+    webContents.focus()
+    await webContents.executeJavaScript(getSwipeVisualizerScript({ x, startY, endY }), true).catch(() => {})
+
+    try {
+      await this.dispatchNativeMouseSwipe(webContents, { x, startY, endY })
+    } catch (error) {
+      console.warn('Native mouse swipe failed; trying touch swipe fallback:', error)
+    }
+
+    if (platformKey === 'youtube') {
+      webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Down' })
+      webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Down' })
+      webContents.sendInputEvent({
+        type: 'mouseWheel',
+        x,
+        y: endY,
+        deltaY: wheelDelta,
+        wheelTicksY: Math.max(1, Math.round(wheelDelta / 120)),
+        hasPreciseScrollingDeltas: true,
+        canScroll: true
+      })
+    }
+
+    if (platformKey === 'instagram') {
+      await webContents.executeJavaScript(getSwipeToNextScript({ x, startY, endY, deltaY: wheelDelta }), true)
+    }
+  }
+
+  async dispatchNativeMouseSwipe(webContents, { x, startY, endY }) {
+    const steps = 10
+    const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))
+
+    if (!webContents.debugger.isAttached()) {
+      webContents.debugger.attach('1.3')
+    }
+
+    await webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x,
+      y: startY,
+      button: 'none'
+    })
+    await delay(12)
+    await webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+      type: 'mousePressed',
+      x,
+      y: startY,
+      button: 'left',
+      buttons: 1,
+      clickCount: 1
+    })
+
+    let previousY = startY
+
+    for (let step = 1; step <= steps; step += 1) {
+      const progress = step / steps
+      const easedProgress = progress < 0.5 ? 2 * progress * progress : 1 - (-2 * progress + 2) ** 2 / 2
+      const y = Math.round(startY + (endY - startY) * easedProgress)
+
+      await delay(6)
+      await webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+        type: 'mouseMoved',
+        x,
+        y,
+        button: 'left',
+        buttons: 1,
+        movementY: y - previousY
+      })
+      previousY = y
+    }
+
+    await delay(14)
+    await webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+      type: 'mouseReleased',
       x,
       y: endY,
-      deltaY: Math.max(650, Math.round(height * 0.9)),
-      hasPreciseScrollingDeltas: true,
-      canScroll: true
+      button: 'left',
+      buttons: 0,
+      clickCount: 1
+    })
+  }
+
+  async dispatchNativeTouchSwipe(webContents, { x, startY, endY }) {
+    if (!webContents.debugger.isAttached()) {
+      webContents.debugger.attach('1.3')
+      await webContents.debugger.sendCommand('Emulation.setTouchEmulationEnabled', {
+        enabled: true,
+        maxTouchPoints: 1
+      })
+    }
+
+    const steps = 10
+    const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))
+
+    await webContents.debugger.sendCommand('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x, y: startY, radiusX: 8, radiusY: 8, force: 0.8 }]
+    })
+
+    for (let step = 1; step <= steps; step += 1) {
+      const progress = step / steps
+      const easedProgress = 1 - (1 - progress) ** 2
+      const y = Math.round(startY + (endY - startY) * easedProgress)
+
+      await delay(6)
+      await webContents.debugger.sendCommand('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x, y, radiusX: 8, radiusY: 8, force: 0.8 }]
+      })
+    }
+
+    await delay(14)
+    await webContents.debugger.sendCommand('Input.dispatchTouchEvent', {
+      type: 'touchEnd',
+      touchPoints: []
     })
   }
 
@@ -304,4 +476,198 @@ export class BrowserViewManager {
       view.webContents.destroy()
     }
   }
+}
+
+function getSwipeToNextScript({ x, startY, endY, deltaY }) {
+  return `(${dispatchSwipeToNext.toString()})(${JSON.stringify({ x, startY, endY, deltaY })})`
+}
+
+function getSwipeVisualizerScript({ x, startY, endY }) {
+  return `(${showSwipeVisualizer.toString()})(${JSON.stringify({ x, startY, endY })})`
+}
+
+function showSwipeVisualizer({ x, startY, endY }) {
+  const previous = document.getElementById('__doomswarm_swipe_visualizer')
+
+  if (previous) {
+    previous.remove()
+  }
+
+  const layer = document.createElement('div')
+  const line = document.createElement('div')
+  const dot = document.createElement('div')
+  const label = document.createElement('div')
+  const distance = Math.abs(startY - endY)
+
+  layer.id = '__doomswarm_swipe_visualizer'
+  layer.style.cssText = [
+    'position:fixed',
+    'inset:0',
+    'z-index:2147483647',
+    'pointer-events:none',
+    'font:700 11px/1.2 system-ui,-apple-system,BlinkMacSystemFont,sans-serif',
+    'color:#111827'
+  ].join(';')
+
+  line.style.cssText = [
+    'position:absolute',
+    `left:${x - 2}px`,
+    `top:${Math.min(startY, endY)}px`,
+    'width:4px',
+    `height:${distance}px`,
+    'border-radius:999px',
+    'background:linear-gradient(180deg,#10b981,#f97316)',
+    'box-shadow:0 0 0 3px rgba(255,255,255,.85),0 8px 20px rgba(0,0,0,.35)'
+  ].join(';')
+
+  dot.style.cssText = [
+    'position:absolute',
+    `left:${x - 14}px`,
+    `top:${startY - 14}px`,
+    'width:28px',
+    'height:28px',
+    'border-radius:999px',
+    'background:#10b981',
+    'box-shadow:0 0 0 4px rgba(255,255,255,.9),0 8px 20px rgba(0,0,0,.35)',
+    'transition:transform 420ms cubic-bezier(.2,.8,.2,1)'
+  ].join(';')
+
+  label.textContent = `Doomswarm swipe ${Math.round(distance)}px`
+  label.style.cssText = [
+    'position:absolute',
+    `left:${Math.min(window.innerWidth - 170, x + 16)}px`,
+    `top:${Math.max(8, endY)}px`,
+    'padding:5px 8px',
+    'border-radius:4px',
+    'background:rgba(255,255,255,.92)',
+    'box-shadow:0 4px 14px rgba(0,0,0,.2)',
+    'white-space:nowrap'
+  ].join(';')
+
+  layer.append(line, dot, label)
+  document.documentElement.append(layer)
+  requestAnimationFrame(() => {
+    dot.style.transform = `translateY(${endY - startY}px)`
+  })
+  window.setTimeout(() => {
+    layer.remove()
+  }, 1_400)
+
+  return true
+}
+
+function dispatchSwipeToNext({ x, startY, endY, deltaY }) {
+  const target = document.elementFromPoint(x, startY) ?? document.body
+  const steps = 8
+  const touchId = Date.now()
+  const scrollTargets = [
+    target,
+    target.closest?.('[style*="overflow"], main, section, article, div'),
+    document.scrollingElement,
+    document.documentElement,
+    document.body,
+    window
+  ].filter(Boolean)
+
+  function createTouch(y) {
+    if (typeof Touch === 'function') {
+      return new Touch({
+        identifier: touchId,
+        target,
+        clientX: x,
+        clientY: y,
+        screenX: x,
+        screenY: y,
+        pageX: x + window.scrollX,
+        pageY: y + window.scrollY,
+        radiusX: 10,
+        radiusY: 10,
+        rotationAngle: 0,
+        force: 0.6
+      })
+    }
+
+    return null
+  }
+
+  function dispatchTouch(type, y) {
+    if (typeof TouchEvent !== 'function') {
+      return false
+    }
+
+    const touch = createTouch(y)
+    if (!touch) {
+      return false
+    }
+
+    const activeTouches = type === 'touchend' ? [] : [touch]
+
+    target.dispatchEvent(
+      new TouchEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        touches: activeTouches,
+        targetTouches: activeTouches,
+        changedTouches: [touch]
+      })
+    )
+
+    return true
+  }
+
+  function dispatchPointer(type, y) {
+    if (typeof PointerEvent !== 'function') {
+      return false
+    }
+
+    target.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        pointerId: touchId,
+        pointerType: 'touch',
+        isPrimary: true,
+        buttons: type === 'pointerup' ? 0 : 1,
+        clientX: x,
+        clientY: y,
+        screenX: x,
+        screenY: y
+      })
+    )
+
+    return true
+  }
+
+  dispatchPointer('pointerdown', startY)
+  dispatchTouch('touchstart', startY)
+
+  for (let step = 1; step <= steps; step += 1) {
+    const progress = step / steps
+    const y = Math.round(startY + (endY - startY) * progress)
+
+    dispatchPointer('pointermove', y)
+    dispatchTouch('touchmove', y)
+  }
+
+  dispatchTouch('touchend', endY)
+  dispatchPointer('pointerup', endY)
+  for (const scrollTarget of scrollTargets) {
+    scrollTarget.dispatchEvent?.(
+      new WheelEvent('wheel', {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        clientX: x,
+        clientY: endY,
+        deltaY,
+        deltaMode: WheelEvent.DOM_DELTA_PIXEL
+      })
+    )
+
+    scrollTarget.scrollBy?.({ top: deltaY, left: 0, behavior: 'smooth' })
+  }
+
+  return true
 }

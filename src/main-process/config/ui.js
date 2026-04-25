@@ -11,6 +11,7 @@ export const RESPONSIVE_BREAKPOINTS = {
 
 export const SCREEN_LAYOUT = {
   gap: 12,
+  dataPanelHeight: 112,
   portraitWidth: 9,
   portraitHeight: 16
 }

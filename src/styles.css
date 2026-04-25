@@ -90,6 +90,7 @@ button {
 
 /* --- APP SHELL --- */
 .app-shell {
+  position: relative;
   width: 100vw;
   height: 100vh;
   background: var(--gray-50);
@@ -558,6 +559,115 @@ button {
   display: flex;
   gap: var(--space-sm);
   justify-content: center;
+}
+
+/* --- SCREEN DATA --- */
+.screen-data-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.screen-data-panel {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  overflow: hidden;
+  padding: 8px 10px;
+  border-top: 3px solid var(--gray-200);
+  background: var(--white);
+  box-shadow: var(--shadow-low);
+  pointer-events: auto;
+}
+
+.screen-data-panel.youtube {
+  border-top-color: var(--youtube);
+}
+
+.screen-data-panel.instagram {
+  border-top-color: var(--instagram);
+}
+
+.screen-data-heading,
+.screen-data-meta,
+.screen-data-counts {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.screen-data-heading {
+  font: var(--font-label);
+  text-transform: uppercase;
+  color: var(--gray-400);
+}
+
+.screen-data-actions {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 6px;
+}
+
+.screen-data-copy {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--gray-200);
+  border-radius: var(--radius-default);
+  background: var(--white);
+  color: var(--gray-700);
+  cursor: pointer;
+  font: var(--font-label);
+  text-transform: uppercase;
+}
+
+.screen-data-copy:hover {
+  border-color: var(--amber-500);
+  color: var(--amber-600);
+}
+
+.screen-data-title {
+  margin: 0;
+  overflow: hidden;
+  color: var(--navy-900);
+  font: var(--font-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.screen-data-meta {
+  color: var(--gray-500);
+  font: var(--font-caption);
+}
+
+.screen-data-meta span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.screen-data-meta a {
+  flex: 0 0 auto;
+  color: var(--amber-600);
+  text-decoration: none;
+}
+
+.screen-data-counts {
+  justify-content: flex-start;
+  color: var(--gray-700);
+  font: var(--font-label);
+  text-transform: uppercase;
+}
+
+.screen-data-counts span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* --- RESPONSIVE --- */

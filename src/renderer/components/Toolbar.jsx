@@ -1,10 +1,8 @@
 import { useMemo } from 'react'
-import { useAppState } from '../hooks/useAppState.js'
 import { PLATFORM_ORDER } from '../state/appState.js'
 import PlatformControls from './PlatformControls.jsx'
 
-export default function Toolbar() {
-  const { appState, busyAction, runAction } = useAppState()
+export default function Toolbar({ appState, busyAction, runAction }) {
   const activePlatform = appState.activeLoginPlatform
   const activePlatformLabel = activePlatform ? appState.platforms[activePlatform]?.label : null
   const statusText = useMemo(() => {

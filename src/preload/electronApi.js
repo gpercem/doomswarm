@@ -1,4 +1,4 @@
-import { ipcRenderer } from 'electron'
+import { clipboard, ipcRenderer } from 'electron'
 
 export const electronApi = {
   getAppState: () => ipcRenderer.invoke('get-app-state'),
@@ -6,6 +6,7 @@ export const electronApi = {
   confirmLogin: (platform) => ipcRenderer.invoke('confirm-login', platform),
   addView: (platform) => ipcRenderer.invoke('add-view', platform),
   grabVideoData: () => ipcRenderer.invoke('grab-video-data'),
+  copyText: (text) => clipboard.writeText(text),
   runWiroText: (prompt, options) => ipcRenderer.invoke('wiro-run-text', prompt, options),
   runWiroImage: (request) => ipcRenderer.invoke('wiro-run-image', request),
   getWiroTaskDetail: (taskReference) => ipcRenderer.invoke('wiro-task-detail', taskReference),
