@@ -9,7 +9,11 @@ export default function App() {
   return (
     <main className="app-shell">
       <Toolbar appState={appState} busyAction={busyAction} runAction={runAction} />
-      {appState.totalScreens > 0 ? <ScreenDataPanels screens={appState.screens} /> : <EmptyState />}
+      {appState.totalScreens > 0 ? (
+        <ScreenDataPanels screens={appState.screens} />
+      ) : (
+        <EmptyState platforms={appState.platforms} runAction={runAction} busyAction={busyAction} />
+      )}
     </main>
   )
 }

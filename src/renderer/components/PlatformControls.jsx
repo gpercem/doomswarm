@@ -1,43 +1,48 @@
+import Button from './ui/Button.jsx'
+
 export default function PlatformControls({ platformKey, platform, activePlatform, busyAction, runAction }) {
   const isLoggedIn = platform.loggedIn
   const isActiveLogin = activePlatform === platformKey
   const addAction = `${platformKey}:add`
 
   return (
-    <div className="platform-actions">
-      <span className="platform-count">
-        {platform.label}: {platform.count}
-      </span>
+    <div className="platform-controls">
+      <div className="platform-info">
+        <div className="platform-label">{platform.label}</div>
+        <div className="platform-count">
+          {platform.count} <span className="platform-count-label">{platform.screenLabel}</span>
+        </div>
+      </div>
 
       {isActiveLogin ? (
-        <button
-          className="login-confirm-button"
-          type="button"
+        <Button
+          variant="success"
+          size="sm"
           disabled={busyAction !== null}
           onClick={() => runAction(`${platformKey}:confirm`, () => window.electronAPI.confirmLogin(platformKey))}
         >
-          I'm logged in
-        </button>
+          Logged in
+        </Button>
       ) : (
-        <button
-          className="login-button"
-          type="button"
+        <Button
+          variant="outline"
+          size="sm"
           disabled={busyAction !== null}
           onClick={() => runAction(`${platformKey}:login`, () => window.electronAPI.startLogin(platformKey))}
         >
-          {isLoggedIn ? `Re-login ${platform.label}` : `Log in ${platform.label}`}
-        </button>
+          {isLoggedIn ? 'Re-login' : 'Login'}
+        </Button>
       )}
 
-      <button
-        className={`add-view-button ${platformKey}`}
-        type="button"
+      <Button
+        variant={platformKey}
+        size="sm"
         disabled={!isLoggedIn || busyAction === addAction || isActiveLogin}
         onClick={() => runAction(addAction, () => window.electronAPI.addView(platformKey))}
       >
-        <span className="add-symbol">+</span>
-        <span>Add {platform.screenLabel}</span>
-      </button>
+        <span className="btn-add-symbol">+</span>
+        {platform.screenLabel}
+      </Button>
     </div>
   )
 }
