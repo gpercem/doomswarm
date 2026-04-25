@@ -327,9 +327,9 @@ export class BrowserViewManager {
     const { webContents } = view
     const { width, height } = view.getBounds()
     const x = Math.max(12, Math.round(width * 0.45))
-    const startY = Math.max(20, Math.round(height * 0.68))
-    const endY = Math.max(10, Math.round(height * 0.36))
-    const wheelDelta = Math.max(480, Math.round(height * 0.62))
+    const startY = Math.max(20, Math.round(height * 0.82))
+    const endY = Math.max(10, Math.round(height * 0.18))
+    const wheelDelta = Math.max(760, Math.round(height * 1.05))
 
     webContents.focus()
     await webContents.executeJavaScript(getSwipeVisualizerScript({ x, startY, endY }), true).catch(() => {})
@@ -360,7 +360,7 @@ export class BrowserViewManager {
   }
 
   async dispatchNativeMouseSwipe(webContents, { x, startY, endY }) {
-    const steps = 10
+    const steps = 26
     const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))
 
     if (!webContents.debugger.isAttached()) {
@@ -373,7 +373,7 @@ export class BrowserViewManager {
       y: startY,
       button: 'none'
     })
-    await delay(12)
+    await delay(90)
     await webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
       type: 'mousePressed',
       x,
@@ -390,7 +390,7 @@ export class BrowserViewManager {
       const easedProgress = progress < 0.5 ? 2 * progress * progress : 1 - (-2 * progress + 2) ** 2 / 2
       const y = Math.round(startY + (endY - startY) * easedProgress)
 
-      await delay(6)
+      await delay(24)
       await webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
         type: 'mouseMoved',
         x,
@@ -402,7 +402,7 @@ export class BrowserViewManager {
       previousY = y
     }
 
-    await delay(14)
+    await delay(120)
     await webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
       type: 'mouseReleased',
       x,
@@ -422,7 +422,7 @@ export class BrowserViewManager {
       })
     }
 
-    const steps = 10
+    const steps = 26
     const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))
 
     await webContents.debugger.sendCommand('Input.dispatchTouchEvent', {
@@ -432,17 +432,17 @@ export class BrowserViewManager {
 
     for (let step = 1; step <= steps; step += 1) {
       const progress = step / steps
-      const easedProgress = 1 - (1 - progress) ** 2
+      const easedProgress = progress < 0.5 ? 2 * progress * progress : 1 - (-2 * progress + 2) ** 2 / 2
       const y = Math.round(startY + (endY - startY) * easedProgress)
 
-      await delay(6)
+      await delay(24)
       await webContents.debugger.sendCommand('Input.dispatchTouchEvent', {
         type: 'touchMove',
         touchPoints: [{ x, y, radiusX: 8, radiusY: 8, force: 0.8 }]
       })
     }
 
-    await delay(14)
+    await delay(120)
     await webContents.debugger.sendCommand('Input.dispatchTouchEvent', {
       type: 'touchEnd',
       touchPoints: []
@@ -529,7 +529,7 @@ function showSwipeVisualizer({ x, startY, endY }) {
     'border-radius:999px',
     'background:#10b981',
     'box-shadow:0 0 0 4px rgba(255,255,255,.9),0 8px 20px rgba(0,0,0,.35)',
-    'transition:transform 420ms cubic-bezier(.2,.8,.2,1)'
+    'transition:transform 820ms cubic-bezier(.45,0,.2,1)'
   ].join(';')
 
   label.textContent = `Doomswarm swipe ${Math.round(distance)}px`
@@ -558,7 +558,7 @@ function showSwipeVisualizer({ x, startY, endY }) {
 
 function dispatchSwipeToNext({ x, startY, endY, deltaY }) {
   const target = document.elementFromPoint(x, startY) ?? document.body
-  const steps = 8
+  const steps = 18
   const touchId = Date.now()
   const scrollTargets = [
     target,
@@ -645,7 +645,8 @@ function dispatchSwipeToNext({ x, startY, endY, deltaY }) {
 
   for (let step = 1; step <= steps; step += 1) {
     const progress = step / steps
-    const y = Math.round(startY + (endY - startY) * progress)
+    const easedProgress = progress < 0.5 ? 2 * progress * progress : 1 - (-2 * progress + 2) ** 2 / 2
+    const y = Math.round(startY + (endY - startY) * easedProgress)
 
     dispatchPointer('pointermove', y)
     dispatchTouch('touchmove', y)
