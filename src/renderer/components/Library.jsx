@@ -62,6 +62,16 @@ function getNiche(memory) {
   return memory.commentary?.video_metadata?.niche || 'Uncategorized'
 }
 
+function getNicheSimilarity(memory) {
+  const value = Number(memory.commentary?.niche_similarity?.score ?? memory.commentary?.nicheSimilarity?.score)
+
+  return Number.isFinite(value) ? Math.max(0, Math.min(10, value)) : null
+}
+
+function getNicheSimilarityReason(memory) {
+  return memory.commentary?.niche_similarity?.rationale || memory.commentary?.niche_similarity?.useful_content_angle || ''
+}
+
 function getTone(memory) {
   return memory.commentary?.video_metadata?.tone || '--'
 }
@@ -127,6 +137,7 @@ function matchesSearch(memory, searchTerm) {
     getCreator(memory),
     getSummary(memory),
     getNiche(memory),
+    getNicheSimilarityReason(memory),
     getPrimaryHook(memory),
     getReplicationIdea(memory),
     getPlatformLabel(memory)
@@ -168,6 +179,25 @@ function MemoryMetrics({ memory, compact = false }) {
           <MetricPill key={metric.key} label={metric.label} value={getMetricValue(memory, metric.key)} />
         ))}
       </div>
+    </div>
+  )
+}
+
+function SimilarityMeter({ memory }) {
+  const score = getNicheSimilarity(memory)
+  const width = score === null ? 0 : score * 10
+  const reason = getNicheSimilarityReason(memory)
+
+  return (
+    <div className="memory-similarity" title={reason}>
+      <div className="memory-similarity-topline">
+        <span>Similarity</span>
+        <strong>{score === null ? '--' : formatMetric(score)}</strong>
+      </div>
+      <div className="memory-similarity-bar" aria-hidden="true">
+        <span style={{ width: `${width}%` }} />
+      </div>
+      {reason ? <div className="memory-similarity-reason">{reason}</div> : null}
     </div>
   )
 }
@@ -427,6 +457,7 @@ export default function Library({ memories = [], userNiche = null }) {
                       </td>
                       <td>
                         <MemoryMetrics memory={memory} compact />
+                        <SimilarityMeter memory={memory} />
                       </td>
                       <td>
                         <span className={`memory-status ${getStatusClass(memory.status)}`}>{getStatusLabel(memory.status)}</span>
@@ -486,6 +517,7 @@ export default function Library({ memories = [], userNiche = null }) {
                       </td>
                       <td>
                         <MemoryMetrics memory={memory} />
+                        <SimilarityMeter memory={memory} />
                       </td>
                       <td>
                         <button type="button" className="memory-copy" onClick={() => copyMemory(memory)}>

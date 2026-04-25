@@ -21,8 +21,8 @@ class WiroVideoAnalysisProvider {
     return this.wiroGrokClient.getModel().providerKey
   }
 
-  async analyzeVideo({ videoData, screenshotSheetPath, screenshotCount }) {
-    const prompt = createVideoAnalysisPrompt({ videoData, screenshotCount })
+  async analyzeVideo({ videoData, screenshotSheetPath, screenshotCount, userNiche }) {
+    const prompt = createVideoAnalysisPrompt({ videoData, screenshotCount, userNiche })
     const runResponse = await this.wiroGrokClient.runImage({
       prompt,
       inputImages: [screenshotSheetPath],
@@ -83,7 +83,9 @@ class WiroVideoAnalysisProvider {
   }
 }
 
-function createVideoAnalysisPrompt({ videoData, screenshotCount }) {
+function createVideoAnalysisPrompt({ videoData, screenshotCount, userNiche }) {
+  const targetNiche = normalizeUserNiche(userNiche)
+
   return [
     'You are an unsentimental short-form video critic for a multi-agent watch history system.',
     `You are given a contact sheet made from ${screenshotCount} screenshots sampled while the agent watched the video, plus extracted platform metadata.`,
@@ -111,12 +113,18 @@ function createVideoAnalysisPrompt({ videoData, screenshotCount }) {
           pattern_interrupts: ['Notable attention resets with timestamps if visible.'],
           replicability_score: 0,
           replication_idea: 'A concrete reusable idea.'
+        },
+        niche_similarity: {
+          target_niche: 'The stored user niche being compared against, or empty string if none exists.',
+          score: 0,
+          rationale: 'One concise reason for the similarity score.',
+          useful_content_angle: 'How this video could or could not inform content for the target niche.'
         }
       },
       null,
       2
     ),
-    'All numeric scores, including replicability_score, must be numbers from 0 to 10.',
+    'All numeric scores, including replicability_score and niche_similarity.score, must be numbers from 0 to 10.',
     'Use this score calibration:',
     '0 = broken, unreadable, empty, or impossible to evaluate.',
     '1-2 = very weak; no clear hook, little originality, confusing execution, or almost no retention value.',
@@ -134,11 +142,32 @@ function createVideoAnalysisPrompt({ videoData, screenshotCount }) {
     '- If production is merely clean but not visually distinctive, production_quality must be 5 or lower.',
     '- If the video has no obvious trend signal, trend_alignment must be 4 or lower.',
     '- If the video is difficult to reproduce from the observed material, replicability_score must be 4 or lower.',
+    'Niche similarity scoring:',
+    '- Compare the observed video content against the stored user niche below, not just broad category labels.',
+    '- 0 means no stored user niche or no meaningful overlap.',
+    '- 1-2 means only generic feed/content overlap.',
+    '- 3-4 means adjacent audience or format, but weak topic fit.',
+    '- 5 means a plausible but not especially targeted fit.',
+    '- 6-7 means clear audience, topic, or format overlap with some reusable ideas.',
+    '- 8-9 means very strong fit for the user niche and content strategy.',
+    '- 10 means almost perfectly aligned with the niche, audience, and repeatable content needs. Use rarely.',
+    '- If no stored user niche is provided, set niche_similarity.score to 0, target_niche to an empty string, and explain that no user niche has been set.',
     'When writing summary, primary_hook, pattern_interrupts, and replication_idea, name specific visible evidence from the screenshots or metadata. If evidence is missing, say so plainly.',
+    'When writing niche_similarity.rationale and useful_content_angle, cite specific evidence from the screenshots or metadata and explain the fit to the stored user niche.',
     'Before finalizing, mentally compare the five ranking_metrics. If most are 6 or higher, ask whether the video is truly strong enough to beat ordinary feed content; lower any score that lacks concrete evidence.',
+    'Stored user niche:',
+    targetNiche,
     'Extracted platform metadata:',
     JSON.stringify(videoData ?? null, null, 2)
   ].join('\n\n')
+}
+
+function normalizeUserNiche(userNiche) {
+  if (typeof userNiche === 'string') {
+    return userNiche.trim()
+  }
+
+  return String(userNiche?.output ?? '').trim()
 }
 
 function getTaskReference(value) {

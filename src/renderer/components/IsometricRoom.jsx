@@ -142,12 +142,13 @@ export default function IsometricRoom({ screens, focusedScreenId, onSelect, onDe
   function scrollToScreen(screenId, behavior = 'smooth') {
     const room = roomRef.current
     const screenIndex = screens.findIndex((screen) => screen.id === screenId)
+    const screen = screens[screenIndex]
 
-    if (!room || screenIndex < 0) {
+    if (!room || screenIndex < 0 || !screen) {
       return
     }
 
-    const slot = getSlotForIndex(screenIndex, canvasSize)
+    const slot = getSlotForIndex(screenIndex, canvasSize, screen.id)
     room.scrollTo({
       ...getScrollTargetForSlot(slot, room),
       behavior
@@ -293,7 +294,7 @@ export default function IsometricRoom({ screens, focusedScreenId, onSelect, onDe
           <div className="iso-empty-hint">No agents yet - add one from the toolbar</div>
         ) : (
           screens.map((screen, index) => {
-            const slot = getSlotForIndex(index, canvasSize)
+            const slot = getSlotForIndex(index, canvasSize, screen.id)
             const avatarUrl = pickAvatarUrl(screen.id)
             const isSelected = focusedScreenId === screen.id
             const jumpKey = jumpKeys[screen.id] ?? 0
@@ -337,9 +338,19 @@ export default function IsometricRoom({ screens, focusedScreenId, onSelect, onDe
                   </div>
                   <div className="agent-avatar-tag">
                     <span className="agent-avatar-name">{agentHandle}</span>
-                    <span className="agent-avatar-platform">{screen.label}</span>
+                    {isPaused ? (
+                      <span className="agent-avatar-activity paused">PAUSED</span>
+                    ) : (
+                      <span className="agent-avatar-activity" aria-label="Doomscrolling">
+                        DOOMSCROLLING
+                        <span className="agent-avatar-activity-dots" aria-hidden="true">
+                          <span>.</span>
+                          <span>.</span>
+                          <span>.</span>
+                        </span>
+                      </span>
+                    )}
                   </div>
-                  {isPaused ? <span className="agent-avatar-status">Paused</span> : null}
                 </button>
                 {statusScreenId === screen.id ? (
                   <div

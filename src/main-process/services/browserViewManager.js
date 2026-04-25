@@ -495,7 +495,12 @@ export class BrowserViewManager {
       this.broadcastState()
 
       if (this.videoAnalysisProvider) {
-        this.analyzeMemoryInBackground(memory, { videoData, screenshotSheetPath, screenshotCount: screenshots.length })
+        this.analyzeMemoryInBackground(memory, {
+          videoData,
+          screenshotSheetPath,
+          screenshotCount: screenshots.length,
+          userNiche: this.nicheStore?.getSnapshot() ?? null
+        })
       }
 
       return memory
