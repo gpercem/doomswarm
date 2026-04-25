@@ -1,6 +1,28 @@
 const TASK_POLL_INTERVAL_MS = 2_000
 const TASK_TIMEOUT_MS = 300_000
 const MAX_PROMPT_MEMORIES = 12
+const FACELESS_VIDEO_DEFAULTS = {
+  videoModel: 'Wan2.2',
+  totalVideoSeconds: '30',
+  videoQuality: '1080p',
+  captionEffect: 'wordbyword',
+  ttsVoice: 'am_liam',
+  revealFullSentence: 'false',
+  speechSpeed: '1.3',
+  talkingHeadDisplay: 'false',
+  captionPosition: 'bottom',
+  captionFontFamily: 'Poppins-Medium',
+  captionFontColor: '#FFFFFF',
+  captionBoxColor: '#000000',
+  captionBoxOpacity: '0.0',
+  coverEffect: 'static',
+  coverAnimationSpeed: '1.0',
+  coverFontFamily: 'Poppins-Medium',
+  coverFontColor: '#FFFFFF',
+  coverBoxColor: '#000000',
+  coverBoxOpacity: '0.0'
+}
+const FACELESS_VIDEO_FIELDS = new Set([...Object.keys(FACELESS_VIDEO_DEFAULTS), 'prompt', 'seed', 'callbackUrl'])
 
 export async function runCreationTool({ toolKey, memoryId, memories, userNiche, wiroGrokClient }) {
   if (!wiroGrokClient) {
@@ -13,6 +35,15 @@ export async function runCreationTool({ toolKey, memoryId, memories, userNiche, 
 
   if (selectedMemories.length === 0) {
     throw new Error('No analyzed memories are available for this creation tool yet.')
+  }
+
+  if (normalizedToolKey === 'faceless_video') {
+    return runFacelessVideoCreationTool({
+      toolKey: normalizedToolKey,
+      memory: selectedMemories[0],
+      userNiche,
+      wiroGrokClient
+    })
   }
 
   const prompt = createCreationPrompt({
@@ -57,6 +88,13 @@ function selectMemoriesForTool(toolKey, memories, memoryId) {
   if (toolKey === 'apply_to_niche') {
     const id = Number(memoryId)
     const selected = memories.find((memory) => Number(memory.id) === id)
+
+    return selected ? [selected] : []
+  }
+
+  if (toolKey === 'faceless_video') {
+    const id = Number(memoryId)
+    const selected = analyzed.find((memory) => Number(memory.id) === id)
 
     return selected ? [selected] : []
   }
@@ -203,7 +241,167 @@ function createCreationPrompt({ toolKey, memories, userNiche }) {
     ].join('\n\n')
   }
 
+  if (toolKey === 'faceless_video') {
+    return [
+      'You are a short-form faceless video producer preparing a Wiro faceless video generator request.',
+      'Use the selected watched video as inspiration for format, pacing, hook shape, visual rhythm, and retention devices.',
+      'Adapt the concept to the stored user niche. Do not copy the source creator, exact script, brands, protected characters, or exact claims unless they are generic factual concepts.',
+      'Return only valid JSON. Do not wrap it in Markdown.',
+      'Use this exact top-level shape:',
+      JSON.stringify(
+        {
+          type: 'faceless_video_request',
+          title: 'Short production title.',
+          sourceMemoryId: 0,
+          niche: 'Stored user niche.',
+          strategy: 'One sentence explaining how the source pattern was adapted.',
+          facelessVideoRequest: {
+            prompt:
+              'A production-ready prompt for the faceless video generator. Include the hook, narration arc, visual beats, caption style, and ending.',
+            videoModel: 'Wan2.2',
+            totalVideoSeconds: '30',
+            videoQuality: '1080p',
+            captionEffect: 'wordbyword',
+            ttsVoice: 'am_liam',
+            revealFullSentence: 'false',
+            speechSpeed: '1.3',
+            talkingHeadDisplay: 'false',
+            captionPosition: 'bottom',
+            captionFontFamily: 'Poppins-Medium',
+            captionFontColor: '#FFFFFF',
+            captionBoxColor: '#000000',
+            captionBoxOpacity: '0.0',
+            coverEffect: 'static',
+            coverAnimationSpeed: '1.0',
+            coverFontFamily: 'Poppins-Medium',
+            coverFontColor: '#FFFFFF',
+            coverBoxColor: '#000000',
+            coverBoxOpacity: '0.0',
+            seed: '2625841'
+          }
+        },
+        null,
+        2
+      ),
+      'Generator request rules:',
+      '- facelessVideoRequest.prompt should be specific enough to generate the complete video without additional context.',
+      '- Keep totalVideoSeconds between 20 and 45 unless the source video strongly implies a shorter format.',
+      '- Prefer clear, high-retention educational or story-driven structure over generic hype.',
+      '- All facelessVideoRequest values must be strings.',
+      'Stored user niche:',
+      niche || 'No stored user niche has been set. Make a broadly useful adaptation and mention that the niche is generic.',
+      'Selected watched video memory:',
+      JSON.stringify(compactMemories[0], null, 2)
+    ].join('\n\n')
+  }
+
   throw new Error(`Unknown creation tool: ${toolKey}`)
+}
+
+async function runFacelessVideoCreationTool({ toolKey, memory, userNiche, wiroGrokClient }) {
+  if (typeof wiroGrokClient.runFacelessVideo !== 'function') {
+    throw new Error('Faceless video generation is not available.')
+  }
+
+  const prompt = createCreationPrompt({
+    toolKey,
+    memories: [memory],
+    userNiche
+  })
+  const planRunResponse = await wiroGrokClient.runText(prompt, {
+    temperature: 0.45,
+    topP: 0.9,
+    maxOutputTokens: 4096,
+    reasoning: false,
+    webSearch: false
+  })
+  const planTaskDetail = await resolveTaskIfNeeded(planRunResponse, wiroGrokClient)
+  const responseForParsing = planTaskDetail ?? planRunResponse
+  const text =
+    extractModelText(responseForParsing) ??
+    (planTaskDetail ? await fetchTextOutput(planTaskDetail) : null) ??
+    extractModelText(planRunResponse)
+  const plan = parseStructuredJson(text) ?? findFirstJsonObject(responseForParsing)
+
+  if (!plan) {
+    throw new Error('Wiro returned no readable faceless video plan.')
+  }
+
+  const generatorRequest = createFacelessVideoGeneratorRequest({ plan, memory, userNiche })
+  const generatorRunResponse = await wiroGrokClient.runFacelessVideo(generatorRequest)
+  const generatorTaskReference = getTaskReference(generatorRunResponse)
+  const generatorTaskDetail = generatorTaskReference
+    ? await getOptionalTaskDetail(generatorTaskReference, wiroGrokClient)
+    : null
+  const outputs = collectOutputFiles(generatorTaskDetail ?? generatorRunResponse)
+
+  return {
+    toolKey,
+    output: {
+      type: 'faceless_video',
+      title: plan.title || 'Faceless Video',
+      sourceMemoryId: memory.id,
+      niche: normalizeUserNiche(userNiche),
+      strategy: plan.strategy || '',
+      prompt: generatorRequest.prompt,
+      generatorRequest,
+      taskReference: generatorTaskReference,
+      taskStatus: String(findFirstValue(generatorTaskDetail, ['status', 'state']) ?? ''),
+      outputs
+    },
+    text,
+    sourceMemories: [compactMemoryForResponse(memory)],
+    providerResponse: {
+      planRunResponse,
+      planTaskDetail,
+      generatorRunResponse,
+      generatorTaskDetail
+    }
+  }
+}
+
+function createFacelessVideoGeneratorRequest({ plan, memory, userNiche }) {
+  const request = plan?.facelessVideoRequest && typeof plan.facelessVideoRequest === 'object'
+    ? plan.facelessVideoRequest
+    : plan
+  const prompt = String(request?.prompt || '').trim() || createFallbackFacelessVideoPrompt({ memory, userNiche })
+  const seed = String(request?.seed || Math.floor(100000 + Math.random() * 9000000))
+
+  return sanitizeFacelessVideoRequest({
+    ...FACELESS_VIDEO_DEFAULTS,
+    ...request,
+    prompt,
+    seed
+  })
+}
+
+function sanitizeFacelessVideoRequest(request) {
+  return Object.fromEntries(
+    Object.entries(request)
+      .filter(([key]) => FACELESS_VIDEO_FIELDS.has(key))
+      .filter(([, value]) => value !== undefined && value !== null && value !== '')
+      .map(([key, value]) => [key, String(value)])
+  )
+}
+
+function createFallbackFacelessVideoPrompt({ memory, userNiche }) {
+  const niche = normalizeUserNiche(userNiche) || 'the user niche'
+
+  return [
+    `Create a 30 second faceless short-form video for ${niche}.`,
+    `Mimic the format of this source video without copying it: ${getMemoryTitle(memory)} by ${getCreator(memory)}.`,
+    `Source summary: ${memory.commentary?.video_metadata?.summary || memory.commentaryText || 'No summary available.'}`,
+    `Reusable idea: ${memory.commentary?.viral_intelligence?.replication_idea || 'Use a clear hook, fast visual beats, and a concise payoff.'}`,
+    'Use dynamic B-roll, word-by-word captions, a clear voiceover, and a strong final takeaway.'
+  ].join(' ')
+}
+
+async function getOptionalTaskDetail(taskReference, wiroGrokClient) {
+  try {
+    return await wiroGrokClient.getTaskDetail(taskReference)
+  } catch {
+    return null
+  }
 }
 
 function compactMemoryForPrompt(memory) {
@@ -439,7 +637,7 @@ function findFirstJsonObject(value, visited = new WeakSet()) {
 
   if (
     typeof value.type === 'string' &&
-    ['newest_trends', 'new_ideas', 'teleprompter_timeline'].includes(value.type)
+    ['newest_trends', 'new_ideas', 'teleprompter_timeline', 'faceless_video_request'].includes(value.type)
   ) {
     return value
   }
@@ -621,6 +819,33 @@ function findFirstTextOutputFile(value, visited = new WeakSet()) {
   }
 
   return null
+}
+
+function collectOutputFiles(value, visited = new WeakSet()) {
+  if (!value || typeof value !== 'object') {
+    return []
+  }
+
+  if (visited.has(value)) {
+    return []
+  }
+
+  visited.add(value)
+
+  const ownOutput =
+    typeof value.url === 'string'
+      ? [
+          {
+            name: value.name || value.url.split('/').pop() || 'output',
+            contenttype: value.contenttype ?? value.contentType ?? '',
+            url: value.url,
+            size: value.size ?? null
+          }
+        ]
+      : []
+  const childOutputs = Object.values(value).flatMap((child) => collectOutputFiles(child, visited))
+
+  return [...ownOutput, ...childOutputs]
 }
 
 function isLikelyTextOutput(output) {

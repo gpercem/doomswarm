@@ -37,6 +37,13 @@ const CREATION_TOOLS = [
     key: 'apply_to_niche',
     title: 'Apply To My Niche',
     subtitle: 'Turn one memory into a teleprompter timeline'
+  },
+  {
+    key: 'faceless_video',
+    title: 'Create AI Video',
+    subtitle: 'Mimic one video as a faceless Wiro video',
+    requiresNiche: true,
+    requiresMemory: true
   }
 ]
 
@@ -861,6 +868,22 @@ function getTimelineScenes(output) {
   return Array.isArray(output?.scenes) ? output.scenes : []
 }
 
+function toolNeedsMemoryPicker(toolKey) {
+  return toolKey === 'apply_to_niche' || toolKey === 'faceless_video'
+}
+
+function getPickerTitle(toolKey) {
+  return toolKey === 'faceless_video' ? 'Select a Video to Mimic' : 'Select a Memory'
+}
+
+function getPickerActionLabel(toolKey, busyTool) {
+  if (toolKey === 'faceless_video') {
+    return busyTool === 'faceless_video' ? 'Creating...' : 'Create AI Video'
+  }
+
+  return busyTool === 'apply_to_niche' ? 'Creating...' : 'Create Timeline'
+}
+
 function normalizeTimelineSeconds(value) {
   const number = Number(value)
 
@@ -872,6 +895,7 @@ function CreationPanel({ memories, userNiche }) {
   const [error, setError] = useState('')
   const [result, setResult] = useState(null)
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [pickerToolKey, setPickerToolKey] = useState('apply_to_niche')
   const [selectedMemoryId, setSelectedMemoryId] = useState(null)
   const [copyLabel, setCopyLabel] = useState('Copy JSON')
   const memoryOptions = useMemo(() => getCreationMemoryOptions(memories), [memories])
@@ -938,9 +962,10 @@ function CreationPanel({ memories, userNiche }) {
             key={tool.key}
             type="button"
             className="creation-tool-button"
-            disabled={busyTool !== null || memoryOptions.length === 0}
+            disabled={busyTool !== null || memoryOptions.length === 0 || (tool.requiresNiche && !hasNiche)}
             onClick={() => {
-              if (tool.key === 'apply_to_niche') {
+              if (toolNeedsMemoryPicker(tool.key)) {
+                setPickerToolKey(tool.key)
                 setPickerOpen(true)
                 return
               }
@@ -974,6 +999,7 @@ function CreationPanel({ memories, userNiche }) {
           {result.output?.type === 'newest_trends' ? <TrendOutput output={result.output} /> : null}
           {result.output?.type === 'new_ideas' ? <IdeaOutput output={result.output} /> : null}
           {result.output?.type === 'teleprompter_timeline' ? <TeleprompterOutput output={result.output} /> : null}
+          {result.output?.type === 'faceless_video' ? <FacelessVideoOutput output={result.output} /> : null}
           {!result.output ? <pre className="creation-json">{result.text}</pre> : null}
           {result.output ? <pre className="creation-json">{JSON.stringify(result.output, null, 2)}</pre> : null}
         </section>
@@ -983,7 +1009,7 @@ function CreationPanel({ memories, userNiche }) {
         <div className="modal-backdrop" onClick={() => setPickerOpen(false)}>
           <div className="modal-box creation-picker-modal" onClick={(event) => event.stopPropagation()}>
             <div className="modal-header">
-              <h3>Select a Memory</h3>
+              <h3>{getPickerTitle(pickerToolKey)}</h3>
               <button className="modal-close" type="button" onClick={() => setPickerOpen(false)}>
                 &times;
               </button>
@@ -1023,14 +1049,54 @@ function CreationPanel({ memories, userNiche }) {
                 type="button"
                 className="niche-submit"
                 disabled={busyTool !== null || !selectedMemoryId}
-                onClick={() => runTool('apply_to_niche', selectedMemoryId)}
+                onClick={() => runTool(pickerToolKey, selectedMemoryId)}
               >
-                {busyTool === 'apply_to_niche' ? 'Creating...' : 'Create Timeline'}
+                {getPickerActionLabel(pickerToolKey, busyTool)}
               </button>
             </div>
           </div>
         </div>
       ) : null}
+    </div>
+  )
+}
+
+function FacelessVideoOutput({ output }) {
+  const outputs = Array.isArray(output.outputs) ? output.outputs : []
+  const videoOutputs = outputs.filter((item) => String(item.contenttype || '').toLowerCase().startsWith('video/'))
+  const displayOutputs = videoOutputs.length > 0 ? videoOutputs : outputs
+  const taskId = output.taskReference?.taskid || output.taskReference?.tasktoken || output.taskReference?.socketaccesstoken
+
+  return (
+    <div className="creation-output-list">
+      <article className="creation-output-item">
+        <div>
+          <strong>Generator task</strong>
+          <span>{output.taskStatus || 'submitted'}</span>
+        </div>
+        <p>{taskId || 'Task accepted by Wiro.'}</p>
+        {output.strategy ? <small>{output.strategy}</small> : null}
+      </article>
+
+      <article className="creation-output-item">
+        <div>
+          <strong>Prompt</strong>
+          <span>{output.generatorRequest?.totalVideoSeconds || '30'}s / {output.generatorRequest?.videoQuality || '1080p'}</span>
+        </div>
+        <p>{output.prompt}</p>
+      </article>
+
+      {displayOutputs.length > 0 ? (
+        <div className="faceless-output-links">
+          {displayOutputs.map((item) => (
+            <a key={item.url} href={item.url} target="_blank" rel="noreferrer">
+              {item.name || item.url}
+            </a>
+          ))}
+        </div>
+      ) : (
+        <div className="creation-empty">Wiro accepted the video task. Use the task reference in the JSON while it finishes.</div>
+      )}
     </div>
   )
 }
