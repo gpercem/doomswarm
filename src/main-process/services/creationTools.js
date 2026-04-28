@@ -286,6 +286,8 @@ function createCreationPrompt({ toolKey, memories, userNiche }) {
       ),
       'Generator request rules:',
       '- facelessVideoRequest.prompt should be specific enough to generate the complete video without additional context.',
+      '- facelessVideoRequest.prompt must be written strictly in English. Do not include any words, phrases, captions, narration lines, on-screen text, or examples in any other language. If the source video, niche, or memory contains non-English content, translate it to English before using it.',
+      '- Every other string field in facelessVideoRequest (including title, strategy, captions, narration, hooks, and any examples) must also be in English only.',
       '- Keep totalVideoSeconds between 20 and 45 unless the source video strongly implies a shorter format.',
       '- Prefer clear, high-retention educational or story-driven structure over generic hype.',
       '- All facelessVideoRequest values must be strings.',

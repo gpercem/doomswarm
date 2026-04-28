@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { PLATFORM_ORDER } from '../state/appState.js'
 import PlatformControls from './PlatformControls.jsx'
+import logoAvatar from '/images/avatars/1741466_Image_4.png'
 
 export const TABS = [
   { key: 'bedroom', label: 'Bedroom' },
@@ -26,8 +27,11 @@ export default function Toolbar({ appState, busyAction, runAction, activeTab, on
   return (
     <header className="toolbar">
       <div className="toolbar-title">
-        <span className="toolbar-wordmark">DOOMSWARM</span>
-        <span className="toolbar-status">{statusText}</span>
+        <img src={logoAvatar} alt="" className="toolbar-logo-avatar" />
+        <div className="toolbar-title-text">
+          <span className="toolbar-wordmark">DOOMSWARM</span>
+          <span className="toolbar-status">{statusText}</span>
+        </div>
       </div>
 
       <nav className="toolbar-tabs" aria-label="View tabs">
