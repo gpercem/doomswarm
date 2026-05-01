@@ -955,6 +955,10 @@ button {
   min-width: 0;
   position: relative;
   overflow: hidden;
+  border: 1px solid var(--gray-200);
+  border-radius: var(--radius-rounded);
+  background: var(--white);
+  box-shadow: var(--shadow-low);
 }
 
 .bedroom-phone {
@@ -1007,11 +1011,12 @@ button {
   width: 100%;
   height: 100%;
   background: #F3F4F6;
-  cursor: default;
-  overflow: auto;
+  cursor: grab;
+  overflow: hidden;
   overscroll-behavior: contain;
   scrollbar-width: none;
   user-select: none;
+  touch-action: none;
 }
 
 .iso-room::-webkit-scrollbar {
@@ -1019,17 +1024,74 @@ button {
 }
 
 .iso-room.dragging {
-  cursor: default;
+  cursor: grabbing;
 }
 
 .iso-room-stage {
   position: relative;
   min-width: 100%;
   min-height: 100%;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.iso-room-content {
+  position: relative;
+  z-index: 2;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.iso-room-controls {
+  position: sticky;
+  left: var(--space-md);
+  top: var(--space-md);
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: calc(100% - var(--space-xl));
+  padding: 6px;
+  border: 1px solid var(--gray-200);
+  border-radius: var(--radius-default);
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: var(--shadow-low);
+  backdrop-filter: blur(12px);
+}
+
+.iso-room-controls button {
+  display: grid;
+  place-items: center;
+  min-width: 34px;
+  height: 34px;
+  border: 1px solid var(--gray-200);
+  border-radius: var(--radius-default);
+  background: var(--white);
+  color: var(--navy-900);
+  cursor: pointer;
+  font: var(--font-label);
+}
+
+.iso-room-controls button:hover {
+  border-color: var(--amber-500);
+  color: var(--amber-600);
+}
+
+.iso-room-controls input {
+  width: 118px;
+  accent-color: var(--amber-500);
+}
+
+.iso-room-controls .iso-room-zoom-reset {
+  min-width: 54px;
+  padding: 0 8px;
 }
 
 .iso-empty-hint {
   position: absolute;
+  z-index: 2;
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
@@ -1045,6 +1107,7 @@ button {
 /* --- AGENT AVATAR --- */
 .agent-avatar {
   position: absolute;
+  z-index: 3;
   transform: translate(-50%, -100%);
   display: flex;
   flex-direction: column;
@@ -1228,13 +1291,15 @@ button {
 
 .agent-status-window {
   position: absolute;
-  z-index: 20;
+  z-index: 25;
   width: 224px;
   padding: 12px;
   border: 1px solid rgba(26, 26, 46, 0.1);
   border-radius: var(--radius-rounded);
   background: var(--white);
   box-shadow: 0 18px 34px rgba(26, 26, 46, 0.16);
+  pointer-events: auto;
+  transition: left 120ms ease-out, top 120ms ease-out;
 }
 
 .agent-status-window::before {
@@ -1248,6 +1313,14 @@ button {
   border-left: 1px solid rgba(26, 26, 46, 0.1);
   border-bottom: 1px solid rgba(26, 26, 46, 0.1);
   transform: rotate(45deg);
+}
+
+.agent-status-window-left::before {
+  left: auto;
+  right: -7px;
+  border-left: 0;
+  border-right: 1px solid rgba(26, 26, 46, 0.1);
+  transform: rotate(-45deg);
 }
 
 .agent-status-header {

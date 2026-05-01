@@ -3,10 +3,12 @@ import { PLATFORM_ORDER } from '../state/appState.js'
 import PlatformControls from './PlatformControls.jsx'
 import logoAvatar from '/images/avatars/1741466_Image_4.png'
 
+export const SHOW_DEBUG_TAB = import.meta.env.DEV
+
 export const TABS = [
   { key: 'bedroom', label: 'Bedroom' },
   { key: 'library', label: 'Library' },
-  { key: 'debug', label: 'Debug' }
+  ...(SHOW_DEBUG_TAB ? [{ key: 'debug', label: 'Debug' }] : [])
 ]
 
 export default function Toolbar({ appState, busyAction, runAction, activeTab, onTabChange }) {

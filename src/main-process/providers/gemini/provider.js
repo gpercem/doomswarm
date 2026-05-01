@@ -32,7 +32,6 @@ export function createGeminiProvider({ secretStore, debugStore }) {
         defaultModelKey: DEFAULT_GEMINI_MODEL_KEY
       }
     },
-    settingsSchema: [],
     analyzeVideo: (payload) => videoAnalysis.analyzeVideo(payload),
     analyzeNiche: (payload) => geminiNicheClient.analyze(payload),
     testFeature: ({ modelKey }) => geminiNicheClient.testConnection({ modelKey })

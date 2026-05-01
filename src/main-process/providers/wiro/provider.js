@@ -34,7 +34,6 @@ export function createWiroProvider({ debugStore, settingsStore, secretStore }) {
         reason: 'Wiro is not wired for grounded niche discovery in this app.'
       }
     },
-    settingsSchema: [],
     analyzeVideo: (payload) => videoAnalysis.analyzeVideo(payload),
     transcribeAudio: (payload) => videoAnalysis.transcribeAudioCapture(payload),
     testFeature: async ({ featureKey, modelKey }) => {

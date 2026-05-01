@@ -2,7 +2,7 @@ import { useState } from 'react'
 import Bedroom from './renderer/components/Bedroom.jsx'
 import DebugTab from './renderer/components/DebugTab.jsx'
 import Library from './renderer/components/Library.jsx'
-import Toolbar from './renderer/components/Toolbar.jsx'
+import Toolbar, { SHOW_DEBUG_TAB } from './renderer/components/Toolbar.jsx'
 import { useAppState } from './renderer/hooks/useAppState.js'
 
 export default function App() {
@@ -30,8 +30,10 @@ export default function App() {
             busyAction={busyAction}
             runAction={runAction}
           />
-        ) : (
+        ) : SHOW_DEBUG_TAB && activeTab === 'debug' ? (
           <DebugTab requests={appState.aiDebugRequests} />
+        ) : (
+          <Bedroom screens={appState.screens} focusedScreenId={appState.focusedScreenId} />
         )}
       </div>
     </main>

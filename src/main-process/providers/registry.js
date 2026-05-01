@@ -202,7 +202,6 @@ export class AiProviderRegistry {
         label: provider.label,
         apiKeyLabel: provider.apiKeyLabel ?? `${provider.label} API Key`,
         apiKey: this.secretStore.getProviderStatus(provider.key),
-        settingsSchema: provider.settingsSchema ?? [],
         featureSupport: provider.featureSupport ?? {}
       }))
     }

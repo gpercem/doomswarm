@@ -75,9 +75,9 @@ export function getSlotForIndex(index, canvasSize, seed = index) {
   }
 }
 
-export function getScrollTargetForSlot(slot, room) {
+export function getScrollTargetForSlot(slot, room, zoom = 1) {
   return {
-    left: Math.max(0, slot.left - room.clientWidth / 2),
-    top: Math.max(0, slot.top - room.clientHeight / 2)
+    left: Math.max(0, slot.left * zoom - room.clientWidth / 2),
+    top: Math.max(0, slot.top * zoom - room.clientHeight / 2)
   }
 }

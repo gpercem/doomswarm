@@ -1,8 +1,14 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { pickAvatarUrl } from '../utils/avatars.js'
-import { getCanvasSize, getScrollTargetForSlot, getSlotForIndex } from '../utils/roomLayout.js'
+import { getCanvasSize, getSlotForIndex } from '../utils/roomLayout.js'
 const JUMP_DURATION_MS = 700
 const MESSAGE_FADE_MS = 260
+const MIN_ZOOM = 0.55
+const MAX_ZOOM = 1.45
+const ZOOM_STEP = 0.1
+const STATUS_WINDOW_WIDTH = 224
+const STATUS_WINDOW_HEIGHT = 360
+const STATUS_WINDOW_GAP = 26
 const AGENT_MESSAGES = [
   'Swiping!',
   'Scroll!',
@@ -42,9 +48,21 @@ function getAgentStatusLabel(screen) {
   return 'Running'
 }
 
+function clampZoom(value) {
+  const number = Number(value)
+
+  if (!Number.isFinite(number)) {
+    return 1
+  }
+
+  return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, number))
+}
+
 export default function IsometricRoom({ screens, focusedScreenId, onSelect, onDeselect }) {
   const [jumpKeys, setJumpKeys] = useState({})
   const [isDragging, setIsDragging] = useState(false)
+  const [zoom, setZoom] = useState(1)
+  const [viewport, setViewport] = useState({ x: 0, y: 0 })
   const [messageByScreenId, setMessageByScreenId] = useState({})
   const [leavingMessageByScreenId, setLeavingMessageByScreenId] = useState({})
   const [statusScreenId, setStatusScreenId] = useState(null)
@@ -56,6 +74,32 @@ export default function IsometricRoom({ screens, focusedScreenId, onSelect, onDe
   const previousCanvasSizeRef = useRef(null)
   const previousFocusedScreenIdRef = useRef(null)
   const previousScreenIdsRef = useRef(new Set())
+  const viewportRef = useRef(viewport)
+  const zoomRef = useRef(zoom)
+  const viewportFrameRef = useRef(null)
+  const pendingViewportRef = useRef(null)
+  const viewportAnimationRef = useRef(null)
+
+  useEffect(() => {
+    viewportRef.current = viewport
+  }, [viewport])
+
+  useEffect(() => {
+    zoomRef.current = zoom
+  }, [zoom])
+
+  useEffect(
+    () => () => {
+      if (viewportFrameRef.current) {
+        cancelAnimationFrame(viewportFrameRef.current)
+      }
+
+      if (viewportAnimationRef.current) {
+        cancelAnimationFrame(viewportAnimationRef.current)
+      }
+    },
+    []
+  )
 
   useEffect(() => {
     if (!window.electronAPI?.onAgentScrolled) {
@@ -139,6 +183,43 @@ export default function IsometricRoom({ screens, focusedScreenId, onSelect, onDe
     }
   }, [screens, statusScreenId])
 
+  function setViewportNow(nextViewport) {
+    viewportRef.current = nextViewport
+    pendingViewportRef.current = null
+
+    if (viewportFrameRef.current) {
+      cancelAnimationFrame(viewportFrameRef.current)
+      viewportFrameRef.current = null
+    }
+
+    setViewport(nextViewport)
+  }
+
+  function setViewportSmooth(nextViewport) {
+    viewportRef.current = nextViewport
+    pendingViewportRef.current = nextViewport
+
+    if (viewportFrameRef.current) {
+      return
+    }
+
+    viewportFrameRef.current = requestAnimationFrame(() => {
+      viewportFrameRef.current = null
+
+      if (pendingViewportRef.current) {
+        setViewport(pendingViewportRef.current)
+        pendingViewportRef.current = null
+      }
+    })
+  }
+
+  function cancelViewportAnimation() {
+    if (viewportAnimationRef.current) {
+      cancelAnimationFrame(viewportAnimationRef.current)
+      viewportAnimationRef.current = null
+    }
+  }
+
   function scrollToScreen(screenId, behavior = 'smooth') {
     const room = roomRef.current
     const screenIndex = screens.findIndex((screen) => screen.id === screenId)
@@ -149,10 +230,76 @@ export default function IsometricRoom({ screens, focusedScreenId, onSelect, onDe
     }
 
     const slot = getSlotForIndex(screenIndex, canvasSize, screen.id)
-    room.scrollTo({
-      ...getScrollTargetForSlot(slot, room),
-      behavior
+    const nextViewport = {
+      x: room.clientWidth / 2 - slot.left * zoom,
+      y: room.clientHeight / 2 - slot.top * zoom
+    }
+
+    if (behavior === 'auto') {
+      cancelViewportAnimation()
+      setViewportNow(nextViewport)
+      return
+    }
+
+    animateViewportTo(nextViewport)
+  }
+
+  function updateZoom(nextZoomInput, anchor = null) {
+    const room = roomRef.current
+    const previousZoom = zoomRef.current
+    const nextZoom = clampZoom(nextZoomInput)
+
+    if (nextZoom === previousZoom) {
+      return
+    }
+
+    if (!room) {
+      setZoom(nextZoom)
+      return
+    }
+
+    const rect = room.getBoundingClientRect()
+    const anchorX = anchor ? anchor.clientX - rect.left : room.clientWidth / 2
+    const anchorY = anchor ? anchor.clientY - rect.top : room.clientHeight / 2
+    const currentViewport = viewportRef.current
+    const contentX = (anchorX - currentViewport.x) / previousZoom
+    const contentY = (anchorY - currentViewport.y) / previousZoom
+
+    cancelViewportAnimation()
+    zoomRef.current = nextZoom
+    setZoom(nextZoom)
+    setViewportSmooth({
+      x: anchorX - contentX * nextZoom,
+      y: anchorY - contentY * nextZoom
     })
+  }
+
+  function animateViewportTo(targetViewport) {
+    cancelViewportAnimation()
+
+    const startViewport = viewportRef.current
+    const startedAt = performance.now()
+    const durationMs = 420
+
+    function tick(now) {
+      const progress = Math.min(1, (now - startedAt) / durationMs)
+      const eased = progress < 0.5 ? 4 * progress ** 3 : 1 - (-2 * progress + 2) ** 3 / 2
+      const nextViewport = {
+        x: startViewport.x + (targetViewport.x - startViewport.x) * eased,
+        y: startViewport.y + (targetViewport.y - startViewport.y) * eased
+      }
+
+      setViewportNow(nextViewport)
+
+      if (progress < 1) {
+        viewportAnimationRef.current = requestAnimationFrame(tick)
+      } else {
+        viewportAnimationRef.current = null
+        setViewportNow(targetViewport)
+      }
+    }
+
+    viewportAnimationRef.current = requestAnimationFrame(tick)
   }
 
   useLayoutEffect(() => {
@@ -168,12 +315,17 @@ export default function IsometricRoom({ screens, focusedScreenId, onSelect, onDe
     const focusedScreenChanged = focusedScreenId && previousFocusedScreenIdRef.current !== focusedScreenId
 
     if (!hasPositionedRoomRef.current) {
-      room.scrollLeft = Math.max(0, (room.scrollWidth - room.clientWidth) / 2)
-      room.scrollTop = Math.max(0, (room.scrollHeight - room.clientHeight) / 2)
+      setViewportNow({
+        x: room.clientWidth / 2 - (canvasSize.width * zoom) / 2,
+        y: room.clientHeight / 2 - (canvasSize.height * zoom) / 2
+      })
       hasPositionedRoomRef.current = true
     } else if (previousCanvasSize) {
-      room.scrollLeft += (canvasSize.width - previousCanvasSize.width) / 2
-      room.scrollTop += (canvasSize.height - previousCanvasSize.height) / 2
+      const current = viewportRef.current
+      setViewportNow({
+        x: current.x - ((canvasSize.width - previousCanvasSize.width) / 2) * zoom,
+        y: current.y - ((canvasSize.height - previousCanvasSize.height) / 2) * zoom
+      })
     }
 
     previousCanvasSizeRef.current = canvasSize
@@ -185,10 +337,10 @@ export default function IsometricRoom({ screens, focusedScreenId, onSelect, onDe
     } else if (focusedScreenChanged) {
       scrollToScreen(focusedScreenId)
     }
-  }, [canvasSize, focusedScreenId, screens])
+  }, [canvasSize, focusedScreenId, screens, zoom])
 
   function handlePointerDown(event) {
-    if (event.button !== 0 || event.target.closest?.('.agent-avatar, .agent-status-window')) {
+    if (event.button !== 0 || event.target.closest?.('.agent-avatar, .agent-status-window, .iso-room-controls')) {
       return
     }
 
@@ -198,12 +350,12 @@ export default function IsometricRoom({ screens, focusedScreenId, onSelect, onDe
     }
 
     dragMovedRef.current = false
+    cancelViewportAnimation()
     dragStateRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
-      scrollLeft: room.scrollLeft,
-      scrollTop: room.scrollTop
+      viewport: viewportRef.current
     }
 
     room.setPointerCapture?.(event.pointerId)
@@ -225,8 +377,10 @@ export default function IsometricRoom({ screens, focusedScreenId, onSelect, onDe
       dragMovedRef.current = true
     }
 
-    room.scrollLeft = dragState.scrollLeft - deltaX
-    room.scrollTop = dragState.scrollTop - deltaY
+    setViewportSmooth({
+      x: dragState.viewport.x + deltaX,
+      y: dragState.viewport.y + deltaY
+    })
     event.preventDefault()
   }
 
@@ -248,10 +402,27 @@ export default function IsometricRoom({ screens, focusedScreenId, onSelect, onDe
       return
     }
 
-    if (event.target === event.currentTarget) {
+    if (!event.target.closest?.('.agent-avatar, .agent-status-window, .iso-room-controls')) {
       setStatusScreenId(null)
       onDeselect?.()
     }
+  }
+
+  function handleWheel(event) {
+    event.preventDefault()
+
+    if (event.shiftKey) {
+      cancelViewportAnimation()
+      setViewportSmooth({
+        ...viewportRef.current,
+        x: viewportRef.current.x - event.deltaY
+      })
+      return
+    }
+
+    const zoomIntensity = Math.min(2.2, Math.max(0.35, Math.abs(event.deltaY) / 120))
+    const zoomFactor = Math.exp(-Math.sign(event.deltaY) * ZOOM_STEP * zoomIntensity)
+    updateZoom(zoomRef.current * zoomFactor, event)
   }
 
   function handleAgentClick(screenId) {
@@ -274,6 +445,46 @@ export default function IsometricRoom({ screens, focusedScreenId, onSelect, onDe
     }
   }
 
+  function getScreenPoint(slot) {
+    return {
+      x: viewport.x + slot.left * zoom,
+      y: viewport.y + slot.top * zoom
+    }
+  }
+
+  function getStatusWindowPlacement(slot) {
+    const room = roomRef.current
+    const point = getScreenPoint(slot)
+    const roomWidth = room?.clientWidth ?? 0
+    const roomHeight = room?.clientHeight ?? 0
+    const shouldOpenLeft = roomWidth > 0 && point.x + STATUS_WINDOW_GAP + STATUS_WINDOW_WIDTH > roomWidth - 12
+    const side = shouldOpenLeft ? 'left' : 'right'
+    const rawLeft = side === 'left' ? point.x - STATUS_WINDOW_WIDTH - STATUS_WINDOW_GAP : point.x + STATUS_WINDOW_GAP
+    const rawTop = point.y - STATUS_WINDOW_HEIGHT + 82
+    const maxLeft = Math.max(12, roomWidth - STATUS_WINDOW_WIDTH - 12)
+    const maxTop = Math.max(12, roomHeight - STATUS_WINDOW_HEIGHT - 12)
+
+    return {
+      side,
+      style: {
+        left: Math.min(Math.max(12, rawLeft), maxLeft),
+        top: Math.min(Math.max(12, rawTop), maxTop)
+      }
+    }
+  }
+
+  const statusScreenIndex = statusScreenId ? screens.findIndex((screen) => screen.id === statusScreenId) : -1
+  const statusScreen = statusScreenIndex >= 0 ? screens[statusScreenIndex] : null
+  const statusSlot = statusScreen ? getSlotForIndex(statusScreenIndex, canvasSize, statusScreen.id) : null
+  const statusPlacement = statusSlot ? getStatusWindowPlacement(statusSlot) : null
+  const statusAgentHandle = statusScreen ? statusScreen.agentHandle ?? `Agent #${statusScreen.index + 1}` : ''
+  const statusAgentName = statusScreen ? statusScreen.agentName ?? 'Agent' : ''
+  const statusIsPaused = Boolean(statusScreen?.isPaused || statusScreen?.agentStatus === 'paused')
+  const statusLabel = statusScreen ? getAgentStatusLabel(statusScreen) : ''
+  const statusIsPauseBusy = statusScreen ? busyScreenAction === `pause:${statusScreen.id}` : false
+  const statusIsPlayBusy = statusScreen ? busyScreenAction === `play:${statusScreen.id}` : false
+  const statusIsRetireBusy = statusScreen ? busyScreenAction === `retire:${statusScreen.id}` : false
+
   return (
     <div
       className={`iso-room${isDragging ? ' dragging' : ''}`}
@@ -284,16 +495,41 @@ export default function IsometricRoom({ screens, focusedScreenId, onSelect, onDe
       onPointerUp={stopDragging}
       onPointerCancel={stopDragging}
       onPointerLeave={stopDragging}
+      onWheel={handleWheel}
     >
-      <div
-        className="iso-room-stage"
-        style={{ width: canvasSize.width, height: canvasSize.height }}
-        onClick={handleRoomClick}
-      >
-        {screens.length === 0 ? (
-          <div className="iso-empty-hint">No agents yet - add one from the toolbar</div>
-        ) : (
-          screens.map((screen, index) => {
+      <div className="iso-room-controls" aria-label="Bedroom zoom controls">
+        <button type="button" aria-label="Zoom out" onClick={() => updateZoom(zoom - ZOOM_STEP)}>
+          -
+        </button>
+        <input
+          type="range"
+          min={MIN_ZOOM}
+          max={MAX_ZOOM}
+          step={0.05}
+          value={zoom}
+          aria-label="Bedroom zoom"
+          onChange={(event) => updateZoom(Number(event.target.value))}
+        />
+        <button type="button" aria-label="Zoom in" onClick={() => updateZoom(zoom + ZOOM_STEP)}>
+          +
+        </button>
+        <button type="button" className="iso-room-zoom-reset" onClick={() => updateZoom(1)}>
+          {Math.round(zoom * 100)}%
+        </button>
+      </div>
+      <div className="iso-room-stage" onClick={handleRoomClick}>
+        <div
+          className="iso-room-content"
+          style={{
+            width: canvasSize.width,
+            height: canvasSize.height,
+            transform: `translate3d(${viewport.x}px, ${viewport.y}px, 0) scale(${zoom})`
+          }}
+        >
+          {screens.length === 0 ? (
+            <div className="iso-empty-hint">No agents yet - add one from the toolbar</div>
+          ) : (
+            screens.map((screen, index) => {
             const slot = getSlotForIndex(index, canvasSize, screen.id)
             const avatarUrl = pickAvatarUrl(screen.id)
             const isSelected = focusedScreenId === screen.id
@@ -301,14 +537,10 @@ export default function IsometricRoom({ screens, focusedScreenId, onSelect, onDe
             const agentHandle = screen.agentHandle ?? `Agent #${screen.index + 1}`
             const agentName = screen.agentName ?? 'Agent'
             const isPaused = Boolean(screen.isPaused || screen.agentStatus === 'paused')
-            const agentStatusLabel = getAgentStatusLabel(screen)
-            const isPauseBusy = busyScreenAction === `pause:${screen.id}`
-            const isPlayBusy = busyScreenAction === `play:${screen.id}`
-            const isRetireBusy = busyScreenAction === `retire:${screen.id}`
 
             return (
-              <Fragment key={screen.id}>
                 <button
+                  key={screen.id}
                   type="button"
                   className={`agent-avatar agent-avatar-${screen.platformKey}${isSelected ? ' selected' : ''}${
                     isPaused ? ' paused' : ''
@@ -352,89 +584,89 @@ export default function IsometricRoom({ screens, focusedScreenId, onSelect, onDe
                     )}
                   </div>
                 </button>
-                {statusScreenId === screen.id ? (
-                  <div
-                    className="agent-status-window"
-                    style={{ left: slot.left + 116, top: slot.top - 226 }}
-                    onClick={(event) => event.stopPropagation()}
-                  >
-                    <div className="agent-status-header">
-                      <div>
-                        <div className="agent-status-kicker">Agent</div>
-                        <div className="agent-status-title">{agentHandle}</div>
-                      </div>
-                      <button
-                        type="button"
-                        className="agent-status-close"
-                        aria-label={`Close ${agentHandle} info`}
-                        onClick={() => setStatusScreenId(null)}
-                      >
-                        x
-                      </button>
-                    </div>
-                    <div className="agent-status-actions">
-                      <button
-                        type="button"
-                        className="agent-status-action"
-                        aria-label={`Pause ${agentHandle}`}
-                        disabled={isPaused || isPauseBusy || isRetireBusy}
-                        onClick={() => runScreenAction('pause', screen.id, window.electronAPI.pauseAgent)}
-                      >
-                        Pause
-                      </button>
-                      <button
-                        type="button"
-                        className="agent-status-action"
-                        aria-label={`Play ${agentHandle}`}
-                        disabled={!isPaused || isPlayBusy || isRetireBusy}
-                        onClick={() => runScreenAction('play', screen.id, window.electronAPI.resumeAgent)}
-                      >
-                        Play
-                      </button>
-                      <button
-                        type="button"
-                        className="agent-status-action danger"
-                        aria-label={`Retire ${agentHandle}`}
-                        disabled={isRetireBusy}
-                        onClick={() => runScreenAction('retire', screen.id, window.electronAPI.retireAgent)}
-                      >
-                        Retire
-                      </button>
-                    </div>
-                    <div className="agent-status-grid">
-                      <div className={`agent-status-row agent-status-row-${screen.agentStatus ?? 'running'}`}>
-                        <span className="agent-status-label">Status</span>
-                        <span className="agent-status-value">{agentStatusLabel}</span>
-                      </div>
-                      <div className="agent-status-row">
-                        <span className="agent-status-label">Name</span>
-                        <span className="agent-status-value">{agentName}</span>
-                      </div>
-                      <div className="agent-status-row">
-                        <span className="agent-status-label">Platform</span>
-                        <span className="agent-status-value">{screen.label}</span>
-                      </div>
-                      <div className="agent-status-row">
-                        <span className="agent-status-label">Feed</span>
-                        <span className="agent-status-value">{screen.screenLabel}</span>
-                      </div>
-                      <div className="agent-status-row">
-                        <span className="agent-status-label">Scrolled</span>
-                        <span className="agent-status-value">{screen.scrollCount ?? 0}</span>
-                      </div>
-                      {screen.memoryStatus ? (
-                        <div className="agent-status-row">
-                          <span className="agent-status-label">Memory</span>
-                          <span className="agent-status-value">{screen.memoryStatus}</span>
-                        </div>
-                      ) : null}
-                    </div>
-                  </div>
-                ) : null}
-              </Fragment>
             )
-          })
-        )}
+            })
+          )}
+        </div>
+        {statusScreen && statusPlacement ? (
+          <div
+            className={`agent-status-window agent-status-window-${statusPlacement.side}`}
+            style={statusPlacement.style}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="agent-status-header">
+              <div>
+                <div className="agent-status-kicker">Agent</div>
+                <div className="agent-status-title">{statusAgentHandle}</div>
+              </div>
+              <button
+                type="button"
+                className="agent-status-close"
+                aria-label={`Close ${statusAgentHandle} info`}
+                onClick={() => setStatusScreenId(null)}
+              >
+                x
+              </button>
+            </div>
+            <div className="agent-status-actions">
+              <button
+                type="button"
+                className="agent-status-action"
+                aria-label={`Pause ${statusAgentHandle}`}
+                disabled={statusIsPaused || statusIsPauseBusy || statusIsRetireBusy}
+                onClick={() => runScreenAction('pause', statusScreen.id, window.electronAPI.pauseAgent)}
+              >
+                Pause
+              </button>
+              <button
+                type="button"
+                className="agent-status-action"
+                aria-label={`Play ${statusAgentHandle}`}
+                disabled={!statusIsPaused || statusIsPlayBusy || statusIsRetireBusy}
+                onClick={() => runScreenAction('play', statusScreen.id, window.electronAPI.resumeAgent)}
+              >
+                Play
+              </button>
+              <button
+                type="button"
+                className="agent-status-action danger"
+                aria-label={`Retire ${statusAgentHandle}`}
+                disabled={statusIsRetireBusy}
+                onClick={() => runScreenAction('retire', statusScreen.id, window.electronAPI.retireAgent)}
+              >
+                Retire
+              </button>
+            </div>
+            <div className="agent-status-grid">
+              <div className={`agent-status-row agent-status-row-${statusScreen.agentStatus ?? 'running'}`}>
+                <span className="agent-status-label">Status</span>
+                <span className="agent-status-value">{statusLabel}</span>
+              </div>
+              <div className="agent-status-row">
+                <span className="agent-status-label">Name</span>
+                <span className="agent-status-value">{statusAgentName}</span>
+              </div>
+              <div className="agent-status-row">
+                <span className="agent-status-label">Platform</span>
+                <span className="agent-status-value">{statusScreen.label}</span>
+              </div>
+              <div className="agent-status-row">
+                <span className="agent-status-label">Feed</span>
+                <span className="agent-status-value">{statusScreen.screenLabel}</span>
+              </div>
+              <div className="agent-status-row">
+                <span className="agent-status-label">Scrolled</span>
+                <span className="agent-status-value">{statusScreen.scrollCount ?? 0}</span>
+              </div>
+              {statusScreen.memoryStatus ? (
+                <div className="agent-status-row">
+                  <span className="agent-status-label">Memory</span>
+                  <span className="agent-status-value">{statusScreen.memoryStatus}</span>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
       </div>
     </div>
   )
