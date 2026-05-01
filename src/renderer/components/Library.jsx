@@ -1,7 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
 import VideoDetailsModal, { buildVideoDetailsFromData } from './VideoDetailsModal.jsx'
-import Modal from './ui/Modal.jsx'
-import { AVATAR_URLS } from '../utils/avatars.js'
 
 const METRIC_DEFINITIONS = [
   { key: 'hook_efficiency', label: 'Hook' },
@@ -18,35 +16,9 @@ const NICHE_MODES = [
 ]
 
 const LIBRARY_TABS = [
-  { key: 'creation', label: 'Creation' },
   { key: 'analytics', label: 'Analytics' },
   { key: 'memories', label: 'Memories' },
   { key: 'configuration', label: 'Configuration' }
-]
-
-const CREATION_TOOLS = [
-  {
-    key: 'newest_trends',
-    title: 'Newest Trends',
-    subtitle: 'What are people posting nowadays?'
-  },
-  {
-    key: 'new_ideas',
-    title: 'New Ideas',
-    subtitle: "Let's steal some ideas"
-  },
-  {
-    key: 'apply_to_niche',
-    title: 'Apply To My Niche',
-    subtitle: 'Turn one memory into a teleprompter timeline'
-  },
-  {
-    key: 'faceless_video',
-    title: 'Create AI Video',
-    subtitle: 'Mimic one video as a faceless Wiro video',
-    requiresNiche: true,
-    requiresMemory: true
-  }
 ]
 
 function formatDate(value) {
@@ -889,680 +861,6 @@ function AnalyticsPanel({ memories, onShowVideoDetails }) {
   )
 }
 
-function getCreationMemoryOptions(memories) {
-  return (memories ?? [])
-    .filter((memory) => memory.status === 'complete' && memory.commentary)
-    .sort((a, b) => (getOverallScore(b) ?? -1) - (getOverallScore(a) ?? -1) || getMemoryTime(b) - getMemoryTime(a))
-}
-
-function getCreationOutputText(result) {
-  if (!result) {
-    return ''
-  }
-
-  if (result.output) {
-    return formatCreationOutputAsText(result.output)
-  }
-
-  return result.text || ''
-}
-
-function formatCreationOutputAsText(output) {
-  if (!output || typeof output !== 'object') {
-    return ''
-  }
-
-  if (output.type === 'newest_trends') {
-    const insights = Array.isArray(output.trendInsights) ? output.trendInsights : []
-
-    return compactText([
-      output.title || 'Newest Trends',
-      output.summary,
-      ...insights.map((insight, index) =>
-        compactText([
-          `${index + 1}. ${insight.trend || 'Trend'}`,
-          insight.evidence ? `Evidence: ${insight.evidence}` : '',
-          insight.whyItWorks ? `Why it works: ${insight.whyItWorks}` : '',
-          insight.creatorMove ? `Creator move: ${insight.creatorMove}` : ''
-        ])
-      ),
-      Array.isArray(output.warnings) && output.warnings.length ? `Warnings:\n${output.warnings.join('\n')}` : ''
-    ])
-  }
-
-  if (output.type === 'new_ideas') {
-    const ideas = Array.isArray(output.ideas) ? output.ideas : []
-
-    return compactText([
-      output.title || 'New Ideas',
-      output.niche ? `Niche: ${output.niche}` : '',
-      ...ideas.map((idea, index) =>
-        compactText([
-          `${index + 1}. ${idea.title || 'Idea'}`,
-          idea.openingHook ? `Hook: ${idea.openingHook}` : '',
-          idea.premise ? `Premise: ${idea.premise}` : '',
-          idea.format ? `Format: ${idea.format}` : '',
-          Array.isArray(idea.timelineBeatSheet) ? `Timeline:\n${idea.timelineBeatSheet.join('\n')}` : '',
-          idea.nicheFit ? `Niche fit: ${idea.nicheFit}` : ''
-        ])
-      )
-    ])
-  }
-
-  if (output.type === 'teleprompter_timeline') {
-    return formatTeleprompterScript(output)
-  }
-
-  if (output.type === 'faceless_video') {
-    const outputs = Array.isArray(output.outputs) ? output.outputs : []
-    const taskId = output.taskReference?.taskid || output.taskReference?.tasktoken || output.taskReference?.socketaccesstoken
-
-    return compactText([
-      output.title || 'Faceless Video',
-      output.strategy ? `Strategy: ${output.strategy}` : '',
-      output.taskStatus ? `Status: ${output.taskStatus}` : '',
-      taskId ? `Task: ${taskId}` : '',
-      outputs.length ? `Outputs:\n${outputs.map((item) => item.url).filter(Boolean).join('\n')}` : ''
-    ])
-  }
-
-  return compactText([output.title, output.summary, output.caption])
-}
-
-function formatTeleprompterScript(output) {
-  const scenes = getTimelineScenes(output)
-
-  return compactText([
-    output.title || 'Teleprompter Timeline',
-    output.caption ? `Caption: ${output.caption}` : '',
-    ...scenes.map((scene) =>
-      compactText([
-        `[${normalizeTimelineSeconds(scene.startSeconds).toFixed(0)}-${normalizeTimelineSeconds(scene.endSeconds).toFixed(0)}s]`,
-        scene.onScreenText ? `On-screen: ${scene.onScreenText}` : '',
-        scene.spokenLine ? `Spoken: ${scene.spokenLine}` : '',
-        scene.visualDirection ? `Visual: ${scene.visualDirection}` : '',
-        scene.pacingNote ? `Pacing: ${scene.pacingNote}` : ''
-      ])
-    ),
-    Array.isArray(output.productionNotes) && output.productionNotes.length
-      ? `Production notes:\n${output.productionNotes.join('\n')}`
-      : ''
-  ])
-}
-
-function compactText(parts) {
-  return parts
-    .filter((part) => typeof part === 'string' && part.trim())
-    .map((part) => part.trim())
-    .join('\n\n')
-}
-
-function getTimelineScenes(output) {
-  return Array.isArray(output?.scenes) ? output.scenes : []
-}
-
-function toolNeedsMemoryPicker(toolKey) {
-  return toolKey === 'apply_to_niche' || toolKey === 'faceless_video'
-}
-
-function getPickerTitle(toolKey) {
-  return toolKey === 'faceless_video' ? 'Select a Video to Mimic' : 'Select a Memory'
-}
-
-function getPickerActionLabel(toolKey, busyTool) {
-  if (toolKey === 'faceless_video') {
-    return busyTool === 'faceless_video' ? 'Creating...' : 'Create AI Video'
-  }
-
-  return busyTool === 'apply_to_niche' ? 'Creating...' : 'Create Timeline'
-}
-
-function getCreationTool(toolKey) {
-  return CREATION_TOOLS.find((tool) => tool.key === toolKey) ?? {
-    key: toolKey,
-    title: 'Creation',
-    subtitle: 'Queued creation tool'
-  }
-}
-
-function getCreationJobTitle(job) {
-  return job?.result?.output?.title || getCreationTool(job?.toolKey).title
-}
-
-function getCreationJobKind(job) {
-  const outputType = job?.result?.output?.type
-
-  if (outputType === 'faceless_video') {
-    return 'Video'
-  }
-
-  if (outputType === 'teleprompter_timeline') {
-    return 'Teleprompter'
-  }
-
-  if (outputType === 'newest_trends') {
-    return 'Trends'
-  }
-
-  if (outputType === 'new_ideas') {
-    return 'Ideas'
-  }
-
-  return getCreationTool(job?.toolKey).title
-}
-
-function getCreationStatusLabel(status) {
-  if (status === 'queued') {
-    return 'Queued'
-  }
-
-  if (status === 'running') {
-    return 'Running'
-  }
-
-  if (status === 'complete') {
-    return 'Ready'
-  }
-
-  if (status === 'failed') {
-    return 'Failed'
-  }
-
-  return 'Waiting'
-}
-
-function normalizeTimelineSeconds(value) {
-  const number = Number(value)
-
-  return Number.isFinite(number) ? Math.max(0, number) : 0
-}
-
-function CopyTextButton({ text, children = 'Copy Text', className = 'memory-copy' }) {
-  const [label, setLabel] = useState(children)
-
-  async function copyText() {
-    if (!text) {
-      return
-    }
-
-    try {
-      if (window.electronAPI?.copyText) {
-        await window.electronAPI.copyText(text)
-      } else {
-        await navigator.clipboard.writeText(text)
-      }
-
-      setLabel('Copied')
-      window.setTimeout(() => setLabel(children), 1_200)
-    } catch {
-      setLabel('Failed')
-    }
-  }
-
-  return (
-    <button type="button" className={className} disabled={!text} onClick={copyText}>
-      {label}
-    </button>
-  )
-}
-
-function CreationPanel({ memories, userNiche }) {
-  const [enqueuingTool, setEnqueuingTool] = useState(null)
-  const [error, setError] = useState('')
-  const [creationJobs, setCreationJobs] = useState([])
-  const [selectedJobId, setSelectedJobId] = useState(null)
-  const [pickerOpen, setPickerOpen] = useState(false)
-  const [pickerToolKey, setPickerToolKey] = useState('apply_to_niche')
-  const [selectedMemoryId, setSelectedMemoryId] = useState(null)
-  const [copyLabel, setCopyLabel] = useState('Copy Text')
-  const [clearingCreations, setClearingCreations] = useState(false)
-  const memoryOptions = useMemo(() => getCreationMemoryOptions(memories), [memories])
-  const hasNiche = Boolean(userNiche?.output)
-  const selectedJob = creationJobs.find((job) => job.id === selectedJobId) ?? null
-  const outputText = getCreationOutputText(selectedJob?.result)
-  const canClearCreations = creationJobs.some((job) => job.status !== 'running')
-
-  useEffect(() => {
-    if (!selectedMemoryId && memoryOptions.length > 0) {
-      setSelectedMemoryId(memoryOptions[0].id)
-    }
-  }, [memoryOptions, selectedMemoryId])
-
-  useEffect(() => {
-    let active = true
-
-    window.electronAPI?.listCreationJobs?.().then((jobs) => {
-      if (active) {
-        setCreationJobs(Array.isArray(jobs) ? jobs : [])
-      }
-    }).catch(() => null)
-
-    const unsubscribe = window.electronAPI?.onCreationQueueChanged?.((jobs) => {
-      setCreationJobs(Array.isArray(jobs) ? jobs : [])
-    })
-
-    return () => {
-      active = false
-      unsubscribe?.()
-    }
-  }, [])
-
-  async function enqueueTool(toolKey, memoryId = null) {
-    if (!window.electronAPI || enqueuingTool) {
-      return
-    }
-
-    setEnqueuingTool(toolKey)
-    setError('')
-
-    try {
-      const jobs = await window.electronAPI.enqueueCreationTool({ toolKey, memoryId })
-      setCreationJobs(Array.isArray(jobs) ? jobs : [])
-      setPickerOpen(false)
-    } catch (caughtError) {
-      setError(caughtError.message || 'The creation tool could not be queued.')
-    } finally {
-      setEnqueuingTool(null)
-    }
-  }
-
-  async function copyOutput() {
-    if (!outputText) {
-      return
-    }
-
-    try {
-      if (window.electronAPI?.copyText) {
-        await window.electronAPI.copyText(outputText)
-      } else {
-        await navigator.clipboard.writeText(outputText)
-      }
-
-      setCopyLabel('Copied')
-      window.setTimeout(() => setCopyLabel('Copy Text'), 1_200)
-    } catch {
-      setCopyLabel('Failed')
-    }
-  }
-
-  function closeResultModal() {
-    setSelectedJobId(null)
-    setCopyLabel('Copy Text')
-  }
-
-  async function clearCreations() {
-    if (!window.electronAPI?.clearCreationJobs || clearingCreations || !canClearCreations) {
-      return
-    }
-
-    setClearingCreations(true)
-    setError('')
-
-    try {
-      const jobs = await window.electronAPI.clearCreationJobs()
-      setCreationJobs(Array.isArray(jobs) ? jobs : [])
-      setSelectedJobId(null)
-      setCopyLabel('Copy Text')
-    } catch (caughtError) {
-      setError(caughtError.message || 'Creations could not be cleared.')
-    } finally {
-      setClearingCreations(false)
-    }
-  }
-
-  return (
-    <div className="creation-workbench">
-      <section className="creation-header" aria-labelledby="creation-title">
-        <div>
-          <h1 id="creation-title">Creation</h1>
-          <p>{memoryOptions.length} analyzed memories available / niche {hasNiche ? 'ready' : 'not set'}</p>
-        </div>
-        {hasNiche ? <span>{userNiche.output}</span> : <span>Set your niche in Configuration for sharper outputs.</span>}
-      </section>
-
-      <div className="creation-tool-grid">
-        {CREATION_TOOLS.map((tool, index) => {
-          const avatarUrl = AVATAR_URLS.length > 0 ? AVATAR_URLS[index % AVATAR_URLS.length] : null
-
-          return (
-            <button
-              key={tool.key}
-              type="button"
-              className="creation-tool-button"
-              style={avatarUrl ? { '--creation-tool-avatar': `url("${avatarUrl}")` } : undefined}
-              disabled={enqueuingTool !== null || memoryOptions.length === 0 || (tool.requiresNiche && !hasNiche)}
-              onClick={() => {
-                if (toolNeedsMemoryPicker(tool.key)) {
-                  setPickerToolKey(tool.key)
-                  setPickerOpen(true)
-                  return
-                }
-
-                enqueueTool(tool.key)
-              }}
-            >
-              <strong>{enqueuingTool === tool.key ? 'Queueing...' : tool.title}</strong>
-              <span>{tool.subtitle}</span>
-            </button>
-          )
-        })}
-      </div>
-
-      <section className="creation-queue" aria-labelledby="creations-title">
-        <div className="creation-queue-header">
-          <div>
-            <h2 id="creations-title">Creations</h2>
-            <p>{creationJobs.length} queued or finished outputs</p>
-          </div>
-          <button
-            type="button"
-            className="memory-copy"
-            disabled={!canClearCreations || clearingCreations}
-            onClick={clearCreations}
-          >
-            {clearingCreations ? 'Clearing...' : 'Clear'}
-          </button>
-        </div>
-
-        {creationJobs.length > 0 ? (
-          <div className="creation-job-grid">
-            {creationJobs.map((job) => (
-              <button
-                key={job.id}
-                type="button"
-                className={`creation-job-button ${job.status}`}
-                disabled={job.status !== 'complete' && job.status !== 'failed'}
-                onClick={() => setSelectedJobId(job.id)}
-              >
-                <span className="creation-job-topline">
-                  <strong>{getCreationJobTitle(job)}</strong>
-                  <em>{getCreationStatusLabel(job.status)}</em>
-                </span>
-                <span>{getCreationTool(job.toolKey).subtitle}</span>
-                <small>
-                  {getCreationJobKind(job)} / {formatDate(job.finishedAt || job.startedAt || job.createdAt)}
-                </small>
-              </button>
-            ))}
-          </div>
-        ) : (
-          <div className="creation-empty">Queued outputs will appear here while Wiro works in the background.</div>
-        )}
-      </section>
-
-      {error ? <div className="creation-error">{error}</div> : null}
-
-      {memoryOptions.length === 0 ? (
-        <div className="creation-empty">Analyze watched videos first; Creation tools use completed database memories.</div>
-      ) : null}
-
-      <Modal
-        open={Boolean(selectedJob)}
-        onClose={closeResultModal}
-        title={selectedJob ? getCreationJobTitle(selectedJob) : 'Creation Output'}
-        className="creation-result-modal"
-        footer={
-          selectedJob ? (
-            <>
-              <button type="button" className="memory-copy" onClick={closeResultModal}>
-                Close
-              </button>
-              <button type="button" className="niche-submit" onClick={copyOutput} disabled={!outputText}>
-                {copyLabel}
-              </button>
-            </>
-          ) : null
-        }
-      >
-        {selectedJob?.status === 'failed' ? (
-          <div className="creation-error">{selectedJob.error || 'This creation failed.'}</div>
-        ) : null}
-        {selectedJob?.result ? (
-          <div className="creation-result-content">
-            <div className="creation-result-header">
-              <div>
-                <h2 id="creation-result-title">{selectedJob.result.output?.title || 'Creation Output'}</h2>
-                <p>{selectedJob.result.sourceMemories?.length || 0} source memories</p>
-              </div>
-              <span className={`creation-status-pill ${selectedJob.status}`}>
-                {getCreationStatusLabel(selectedJob.status)}
-              </span>
-            </div>
-            {selectedJob.result.output?.type === 'newest_trends' ? <TrendOutput output={selectedJob.result.output} /> : null}
-            {selectedJob.result.output?.type === 'new_ideas' ? <IdeaOutput output={selectedJob.result.output} /> : null}
-            {selectedJob.result.output?.type === 'teleprompter_timeline' ? (
-              <TeleprompterOutput output={selectedJob.result.output} />
-            ) : null}
-            {selectedJob.result.output?.type === 'faceless_video' ? <FacelessVideoOutput output={selectedJob.result.output} /> : null}
-            {!selectedJob.result.output ? <pre className="creation-json">{selectedJob.result.text}</pre> : null}
-          </div>
-        ) : null}
-      </Modal>
-
-      {pickerOpen ? (
-        <div className="modal-backdrop" onClick={() => setPickerOpen(false)}>
-          <div className="modal-box creation-picker-modal" onClick={(event) => event.stopPropagation()}>
-            <div className="modal-header">
-              <h3>{getPickerTitle(pickerToolKey)}</h3>
-              <button className="modal-close" type="button" onClick={() => setPickerOpen(false)}>
-                &times;
-              </button>
-            </div>
-            <div className="modal-body">
-              <div className="creation-memory-list">
-                {memoryOptions.map((memory) => (
-                  <label
-                    key={memory.id}
-                    className={`creation-memory-option${selectedMemoryId === memory.id ? ' active' : ''}`}
-                  >
-                    <input
-                      type="radio"
-                      name="creation-memory"
-                      checked={selectedMemoryId === memory.id}
-                      onChange={() => setSelectedMemoryId(memory.id)}
-                    />
-                    <MemoryThumbnail memory={memory} className="creation-memory-thumbnail" />
-                    <span>
-                      <strong>{getMemoryTitle(memory)}</strong>
-                      <em>
-                        {getCreator(memory)} / score {getOverallScore(memory) === null ? '--' : formatMetric(getOverallScore(memory))} / trend{' '}
-                        {getMetricValue(memory, 'trend_alignment') === null
-                          ? '--'
-                          : formatMetric(getMetricValue(memory, 'trend_alignment'))}
-                      </em>
-                      <small>{getSummary(memory)}</small>
-                    </span>
-                  </label>
-                ))}
-              </div>
-            </div>
-            <div className="modal-footer">
-              <button type="button" className="memory-copy" onClick={() => setPickerOpen(false)}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="niche-submit"
-                disabled={enqueuingTool !== null || !selectedMemoryId}
-                onClick={() => enqueueTool(pickerToolKey, selectedMemoryId)}
-              >
-                {getPickerActionLabel(pickerToolKey, enqueuingTool)}
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
-    </div>
-  )
-}
-
-function FacelessVideoOutput({ output }) {
-  const outputs = Array.isArray(output.outputs) ? output.outputs : []
-  const videoOutputs = outputs.filter((item) => String(item.contenttype || '').toLowerCase().startsWith('video/'))
-  const displayOutputs = videoOutputs.length > 0 ? videoOutputs : outputs
-  const taskId = output.taskReference?.taskid || output.taskReference?.tasktoken || output.taskReference?.socketaccesstoken
-
-  return (
-    <div className="creation-output-list">
-      <article className="creation-output-item">
-        <div>
-          <strong>Generator task</strong>
-          <span>{output.taskStatus || 'submitted'}</span>
-        </div>
-        <p>{taskId || 'Task accepted by Wiro.'}</p>
-        {taskId ? <CopyTextButton text={taskId}>Copy Task</CopyTextButton> : null}
-        {output.strategy ? <small>{output.strategy}</small> : null}
-      </article>
-
-      <article className="creation-output-item">
-        <div>
-          <strong>Video settings</strong>
-          <span>{output.generatorRequest?.totalVideoSeconds || '30'}s / {output.generatorRequest?.videoQuality || '1080p'}</span>
-        </div>
-        <p>{output.strategy || 'Generation settings are ready.'}</p>
-      </article>
-
-      {displayOutputs.length > 0 ? (
-        <div className="faceless-output-links">
-          {displayOutputs.map((item) => (
-            <div key={item.url} className="faceless-output-row">
-              <a href={item.url} target="_blank" rel="noreferrer">
-                {item.name || item.url}
-              </a>
-              <CopyTextButton text={item.url}>Copy Link</CopyTextButton>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <div className="creation-empty">Wiro accepted the video task. Use the task reference in the JSON while it finishes.</div>
-      )}
-    </div>
-  )
-}
-
-function TrendOutput({ output }) {
-  const insights = Array.isArray(output.trendInsights) ? output.trendInsights : []
-
-  return (
-    <div className="creation-output-list">
-      <p className="creation-output-summary">{output.summary}</p>
-      {insights.map((insight, index) => (
-        <article key={`${insight.trend}-${index}`} className="creation-output-item">
-          <div>
-            <strong>{insight.trend}</strong>
-            <span>{insight.evidence}</span>
-          </div>
-          <p>{insight.whyItWorks}</p>
-          <small>{insight.creatorMove}</small>
-        </article>
-      ))}
-    </div>
-  )
-}
-
-function IdeaOutput({ output }) {
-  const ideas = Array.isArray(output.ideas) ? output.ideas : []
-
-  return (
-    <div className="creation-output-list">
-      {ideas.map((idea, index) => (
-        <article key={`${idea.title}-${index}`} className="creation-output-item">
-          <div>
-            <strong>{idea.title}</strong>
-            <span>{idea.openingHook}</span>
-          </div>
-          <p>{idea.premise}</p>
-          <small>{idea.nicheFit}</small>
-        </article>
-      ))}
-    </div>
-  )
-}
-
-function TeleprompterOutput({ output }) {
-  const scenes = getTimelineScenes(output)
-  const totalDuration = normalizeTimelineSeconds(
-    output.totalDurationSeconds || scenes[scenes.length - 1]?.endSeconds || 0
-  )
-  const [elapsedSeconds, setElapsedSeconds] = useState(0)
-  const [playing, setPlaying] = useState(false)
-  const currentScene =
-    scenes.find((scene) => {
-      const start = normalizeTimelineSeconds(scene.startSeconds)
-      const end = normalizeTimelineSeconds(scene.endSeconds)
-
-      return elapsedSeconds >= start && elapsedSeconds < end
-    }) || scenes[scenes.length - 1]
-  const progress = totalDuration > 0 ? Math.min(100, (elapsedSeconds / totalDuration) * 100) : 0
-
-  useEffect(() => {
-    setElapsedSeconds(0)
-    setPlaying(false)
-  }, [output])
-
-  useEffect(() => {
-    if (!playing) {
-      return undefined
-    }
-
-    const timer = window.setInterval(() => {
-      setElapsedSeconds((current) => {
-        const next = Math.min(totalDuration, current + 0.1)
-
-        if (next >= totalDuration) {
-          setPlaying(false)
-        }
-
-        return next
-      })
-    }, 100)
-
-    return () => window.clearInterval(timer)
-  }, [playing, totalDuration])
-
-  return (
-    <div className="teleprompter-shell">
-      <div className="teleprompter-stage">
-        <div className="teleprompter-time">
-          {elapsedSeconds.toFixed(1)}s / {totalDuration.toFixed(1)}s
-        </div>
-        <div className="teleprompter-text">{currentScene?.onScreenText || currentScene?.spokenLine || output.title}</div>
-        <div className="teleprompter-spoken">{currentScene?.spokenLine}</div>
-        <div className="teleprompter-progress" aria-hidden="true">
-          <span style={{ width: `${progress}%` }} />
-        </div>
-      </div>
-      <div className="teleprompter-controls">
-        <button type="button" className="memory-copy" onClick={() => setElapsedSeconds(0)}>
-          Reset
-        </button>
-        <CopyTextButton text={formatTeleprompterScript(output)}>Copy Script</CopyTextButton>
-        <button type="button" className="niche-submit" onClick={() => setPlaying((current) => !current)}>
-          {playing ? 'Pause' : 'Play'}
-        </button>
-      </div>
-      <div className="teleprompter-scenes">
-        {scenes.map((scene) => (
-          <button
-            key={scene.id || `${scene.startSeconds}-${scene.endSeconds}`}
-            type="button"
-            className={currentScene === scene ? 'active' : ''}
-            onClick={() => {
-              setElapsedSeconds(normalizeTimelineSeconds(scene.startSeconds))
-              setPlaying(false)
-            }}
-          >
-            <strong>
-              {normalizeTimelineSeconds(scene.startSeconds).toFixed(0)}-{normalizeTimelineSeconds(scene.endSeconds).toFixed(0)}s
-            </strong>
-            <span>{scene.onScreenText || scene.spokenLine}</span>
-          </button>
-        ))}
-      </div>
-    </div>
-  )
-}
-
 function NicheBox({ userNiche }) {
   const [mode, setMode] = useState('website')
   const [inputValue, setInputValue] = useState('')
@@ -1674,35 +972,101 @@ function NicheBox({ userNiche }) {
   )
 }
 
-function ConfigurationPanel({ userNiche, llm, automation, busyAction, runAction }) {
-  const selectedModelKey = llm?.selectedModelKey
-  const llmModels = llm?.models ?? []
+function ConfigurationPanel({ userNiche, aiProviders, automation, busyAction, runAction }) {
   const likeSimilarVideosToNiche = Boolean(automation?.likeSimilarVideosToNiche)
   const useSoundRecording = Boolean(automation?.useSoundRecording)
+  const features = aiProviders?.features ?? []
+  const providers = aiProviders?.providers ?? []
+  const [testingFeatureKey, setTestingFeatureKey] = useState(null)
+  const [testResults, setTestResults] = useState({})
+
+  async function testFeature(featureKey) {
+    if (!window.electronAPI?.testAiFeature || testingFeatureKey) {
+      return
+    }
+
+    setTestingFeatureKey(featureKey)
+    setTestResults((current) => ({
+      ...current,
+      [featureKey]: { status: 'running', message: 'Testing...' }
+    }))
+
+    try {
+      const result = await window.electronAPI.testAiFeature(featureKey)
+      setTestResults((current) => ({
+        ...current,
+        [featureKey]: {
+          status: result?.ok ? 'ok' : 'failed',
+          message: result?.message || 'Test completed.'
+        }
+      }))
+    } catch (error) {
+      setTestResults((current) => ({
+        ...current,
+        [featureKey]: {
+          status: 'failed',
+          message: error.message || 'Test failed.'
+        }
+      }))
+    } finally {
+      setTestingFeatureKey(null)
+    }
+  }
 
   return (
     <div className="library-configuration">
-      <section className="configuration-box" aria-labelledby="library-config-title">
+      <section className="configuration-box" aria-labelledby="provider-keys-title">
         <div className="configuration-box-header">
-          <h2 id="library-config-title">Agent Configuration</h2>
+          <div>
+            <h2 id="provider-keys-title">Provider Keys</h2>
+            <p>Paste keys here to use the app without editing environment files.</p>
+          </div>
         </div>
 
-        <div className="configuration-grid">
-          <label className="configuration-field">
-            <span>LLM</span>
-            <select
-              value={selectedModelKey ?? ''}
-              disabled={busyAction !== null || llmModels.length === 0}
-              onChange={(event) => runAction('llm:model', () => window.electronAPI.setLlmModel(event.target.value))}
-            >
-              {llmModels.map((model) => (
-                <option key={model.key} value={model.key}>
-                  {model.label}
-                </option>
-              ))}
-            </select>
-          </label>
+        <div className="configuration-key-list">
+          {providers.map((provider) => (
+            <ProviderApiKeyRow
+              key={provider.key}
+              provider={provider}
+              busyAction={busyAction}
+              runAction={runAction}
+            />
+          ))}
+        </div>
+      </section>
 
+      <section className="configuration-box" aria-labelledby="library-config-title">
+        <div className="configuration-box-header">
+          <div>
+            <h2 id="library-config-title">AI Routing</h2>
+            <p>Choose the provider, preferred model, and run a quick check for each feature.</p>
+          </div>
+        </div>
+
+        <div className="configuration-feature-list">
+          {features.map((feature) => (
+            <ConfigurationFeatureRow
+              key={feature.key}
+              feature={feature}
+              busyAction={busyAction}
+              isTesting={testingFeatureKey === feature.key}
+              testResult={testResults[feature.key]}
+              onTest={testFeature}
+              runAction={runAction}
+            />
+          ))}
+        </div>
+      </section>
+
+      <section className="configuration-box" aria-labelledby="automation-config-title">
+        <div className="configuration-box-header">
+          <div>
+            <h2 id="automation-config-title">Automation</h2>
+            <p>Control how agents capture, analyze, and react while watching.</p>
+          </div>
+        </div>
+
+        <div className="configuration-switch-grid">
           <label className="configuration-checkbox">
             <input
               type="checkbox"
@@ -1738,10 +1102,157 @@ function ConfigurationPanel({ userNiche, llm, automation, busyAction, runAction 
   )
 }
 
-export default function Library({ memories = [], userNiche = null, llm = null, automation = null, busyAction, runAction }) {
+function ProviderApiKeyRow({ provider, busyAction, runAction }) {
+  const [draftKey, setDraftKey] = useState('')
+  const status = provider.apiKey ?? {}
+  const configuredLabel = status.configured
+    ? status.source === 'stored'
+      ? status.encrypted
+        ? 'Saved securely'
+        : 'Saved locally'
+      : `Using ${status.envKeys?.find(Boolean) || '.env'}`
+    : 'Missing'
+
+  async function saveKey(event) {
+    event.preventDefault()
+
+    if (!draftKey.trim()) {
+      return
+    }
+
+    await runAction(`api-key:${provider.key}`, () => window.electronAPI.setAiProviderApiKey(provider.key, draftKey))
+    setDraftKey('')
+  }
+
+  async function clearKey() {
+    await runAction(`api-key-clear:${provider.key}`, () => window.electronAPI.clearAiProviderApiKey(provider.key))
+    setDraftKey('')
+  }
+
+  return (
+    <form className="configuration-key-row" onSubmit={saveKey}>
+      <div className="configuration-key-copy">
+        <strong>{provider.apiKeyLabel || `${provider.label} API Key`}</strong>
+        <span className={status.configured ? 'configured' : 'missing'}>{configuredLabel}</span>
+      </div>
+      <input
+        type="password"
+        value={draftKey}
+        autoComplete="off"
+        spellCheck="false"
+        placeholder={status.configured ? 'Paste a new key to replace the current one' : 'Paste API key'}
+        disabled={busyAction !== null}
+        onChange={(event) => setDraftKey(event.target.value)}
+      />
+      <div className="configuration-key-actions">
+        <button type="submit" className="memory-copy" disabled={busyAction !== null || !draftKey.trim()}>
+          Save
+        </button>
+        <button
+          type="button"
+          className="memory-copy"
+          disabled={busyAction !== null || status.source !== 'stored'}
+          onClick={clearKey}
+        >
+          Clear
+        </button>
+      </div>
+    </form>
+  )
+}
+
+function ConfigurationFeatureRow({ feature, busyAction, isTesting, testResult, onTest, runAction }) {
+  const selectedProvider = feature.providers.find((provider) => provider.key === feature.selectedProviderKey)
+  const supportedProviders = feature.providers.filter((provider) => provider.supported)
+  const unsupportedProviders = feature.providers.filter((provider) => !provider.supported)
+  const canChooseProvider = busyAction === null && supportedProviders.length > 0
+  const modelOptions = feature.modelOptions ?? []
+  const selectedModelKey = feature.selectedModelKey ?? modelOptions[0]?.key ?? ''
+
+  return (
+    <div className="configuration-feature-row">
+      <div className="configuration-feature-copy">
+        <div className="configuration-feature-title">
+          <h3>{feature.label}</h3>
+          <span>{selectedProvider?.label ?? 'No provider'}</span>
+        </div>
+        <p>{feature.description}</p>
+        {unsupportedProviders.length > 0 ? (
+          <div className="configuration-feature-note">
+            {unsupportedProviders.map((provider) => `${provider.label}: ${provider.unsupportedReason}`).join(' / ')}
+          </div>
+        ) : null}
+      </div>
+
+      <div className="configuration-feature-controls">
+        <label className="configuration-provider-select">
+          <span>Provider</span>
+          <select
+            value={feature.selectedProviderKey ?? ''}
+            disabled={!canChooseProvider}
+            onChange={(event) =>
+              runAction(`ai-provider:${feature.key}`, () =>
+                window.electronAPI.setAiFeatureProvider(feature.key, event.target.value)
+              )
+            }
+          >
+            {feature.providers.map((provider) => (
+              <option
+                key={provider.key}
+                value={provider.key}
+                disabled={!provider.supported}
+              >
+                {provider.supported ? provider.label : `${provider.label} (unsupported)`}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        {modelOptions.length > 0 ? (
+          <label className="configuration-model-select">
+            <span>Preferred model</span>
+            <select
+              value={selectedModelKey}
+              disabled={busyAction !== null}
+              onChange={(event) =>
+                runAction(`ai-model:${feature.key}`, () =>
+                  window.electronAPI.setAiFeatureModel(feature.key, event.target.value)
+                )
+              }
+            >
+              {modelOptions.map((model) => (
+                <option key={model.key} value={model.key}>
+                  {model.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <div className="configuration-model-static">No model choice for this provider</div>
+        )}
+
+        <div className="configuration-test-row">
+          <button
+            type="button"
+            className="niche-submit"
+            disabled={busyAction !== null || isTesting || !selectedProvider?.supported}
+            onClick={() => onTest(feature.key)}
+          >
+            {isTesting ? 'Testing...' : 'Test Feature'}
+          </button>
+          {testResult ? (
+            <span className={`configuration-test-result ${testResult.status}`}>{testResult.message}</span>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export default function Library({ memories = [], userNiche = null, aiProviders = null, automation = null, busyAction, runAction }) {
   const [copyStateById, setCopyStateById] = useState({})
   const [selectedVideoDetails, setSelectedVideoDetails] = useState(null)
-  const [activeTab, setActiveTab] = useState('creation')
+  const [activeTab, setActiveTab] = useState('analytics')
   const [viewMode, setViewMode] = useState('simple')
   const [searchQuery, setSearchQuery] = useState('')
   const sortedMemories = useMemo(() => memories ?? [], [memories])
@@ -1819,14 +1330,13 @@ export default function Library({ memories = [], userNiche = null, llm = null, a
           role="tabpanel"
           aria-labelledby={`library-tab-${activeTab}`}
         >
-          {activeTab === 'creation' ? <CreationPanel memories={sortedMemories} userNiche={userNiche} /> : null}
           {activeTab === 'analytics' ? (
             <AnalyticsPanel memories={sortedMemories} onShowVideoDetails={showVideoDetails} />
           ) : null}
           {activeTab === 'configuration' ? (
             <ConfigurationPanel
               userNiche={userNiche}
-              llm={llm}
+              aiProviders={aiProviders}
               automation={automation}
               busyAction={busyAction}
               runAction={runAction}

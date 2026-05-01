@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { Blob } from 'node:buffer'
 import { readFile } from 'node:fs/promises'
-import { WIRO_SPEECH_TO_TEXT } from '../config/wiroSpeechToText.js'
+import { WIRO_SPEECH_TO_TEXT } from './speechToText.js'
 
 const WIRO_API_URL = 'https://api.wiro.ai/v1'
 const WIRO_TASK_DETAIL_URL = 'https://api.wiro.ai/v1/Task/Detail'
@@ -19,8 +19,9 @@ const AUDIO_CONTENT_TYPES = new Map([
 ])
 
 export class WiroSpeechToTextClient {
-  constructor({ apiKey = process.env.WIRO_API_KEY, debugStore = null } = {}) {
+  constructor({ apiKey = process.env.WIRO_API_KEY, apiKeyProvider = null, debugStore = null } = {}) {
     this.apiKey = apiKey
+    this.apiKeyProvider = apiKeyProvider
     this.debugStore = debugStore
     this.taskDebugRequestIds = new Map()
   }
@@ -115,11 +116,13 @@ export class WiroSpeechToTextClient {
   }
 
   getApiKey() {
-    if (!this.apiKey) {
+    const apiKey = typeof this.apiKeyProvider === 'function' ? this.apiKeyProvider() : this.apiKey
+
+    if (!apiKey) {
       throw new Error('WIRO_API_KEY is not configured.')
     }
 
-    return this.apiKey
+    return apiKey
   }
 
   async postJson(url, init) {

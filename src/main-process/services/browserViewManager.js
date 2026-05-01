@@ -14,20 +14,18 @@ export class BrowserViewManager {
     getMainWindow,
     platformStateStore,
     memoryStore,
-    videoAnalysisProvider,
+    aiProviders,
     aiDebugStore,
-    llmModelStore,
-    nicheStore,
-    geminiNicheClient
+    providerSettingsStore,
+    nicheStore
   }) {
     this.getMainWindow = getMainWindow
     this.platformStateStore = platformStateStore
     this.memoryStore = memoryStore
-    this.videoAnalysisProvider = videoAnalysisProvider
+    this.aiProviders = aiProviders
     this.aiDebugStore = aiDebugStore
-    this.llmModelStore = llmModelStore
+    this.providerSettingsStore = providerSettingsStore
     this.nicheStore = nicheStore
-    this.geminiNicheClient = geminiNicheClient
     this.likeSimilarVideosToNiche = false
     this.useSoundRecording = getDefaultUseSoundRecording()
     this.activeLoginPlatform = null
@@ -84,7 +82,7 @@ export class BrowserViewManager {
       })),
       memories: this.memoryStore ? this.memoryStore.listMemories({ limit: 200 }) : [],
       aiDebugRequests: this.aiDebugStore ? this.aiDebugStore.listRequests() : [],
-      llm: this.llmModelStore?.getSnapshot() ?? null,
+      aiProviders: this.aiProviders?.getSnapshot() ?? null,
       userNiche: this.nicheStore?.getSnapshot() ?? null,
       automation: {
         likeSimilarVideosToNiche: this.likeSimilarVideosToNiche,
@@ -417,11 +415,36 @@ export class BrowserViewManager {
     return this.captureMemoryForScreen(screenView, options)
   }
 
-  setLlmModel(modelKey) {
-    this.llmModelStore?.setSelectedModelKey(modelKey)
+  setAiFeatureProvider(featureKey, providerKey) {
+    this.aiProviders?.setFeatureProvider(featureKey, providerKey)
     this.broadcastState()
 
     return this.getAppState()
+  }
+
+  setAiFeatureModel(featureKey, modelKey) {
+    this.aiProviders?.setFeatureModel(featureKey, modelKey)
+    this.broadcastState()
+
+    return this.getAppState()
+  }
+
+  setAiProviderApiKey(providerKey, apiKey) {
+    this.aiProviders?.setProviderApiKey(providerKey, apiKey)
+    this.broadcastState()
+
+    return this.getAppState()
+  }
+
+  clearAiProviderApiKey(providerKey) {
+    this.aiProviders?.clearProviderApiKey(providerKey)
+    this.broadcastState()
+
+    return this.getAppState()
+  }
+
+  testAiFeature(featureKey) {
+    return this.aiProviders.testFeature(featureKey)
   }
 
   setLikeSimilarVideosToNiche(enabled) {
@@ -439,11 +462,11 @@ export class BrowserViewManager {
   }
 
   async generateUserNiche(payload) {
-    if (!this.geminiNicheClient || !this.nicheStore) {
+    if (!this.aiProviders || !this.nicheStore) {
       throw new Error('Niche analysis is not available.')
     }
 
-    const analysis = await this.geminiNicheClient.analyze(payload)
+    const analysis = await this.aiProviders.analyzeNiche(payload)
 
     this.nicheStore.setAnalysis(analysis)
     this.broadcastState()
@@ -577,16 +600,16 @@ export class BrowserViewManager {
         screenshotCount: screenshots.length,
         screenshotSheetPath,
         thumbnailPath: thumbnailSource ? thumbnailPath : null,
-        providerKey: this.videoAnalysisProvider?.key ?? null,
+        providerKey: this.getVideoAnalysisProviderKey(),
         providerResponse: { contactSheet, thumbnail, audioCapture },
-        status: this.videoAnalysisProvider ? 'analyzing' : 'captured'
+        status: this.aiProviders ? 'analyzing' : 'captured'
       })
 
       screenView.memoryCount += 1
-      screenView.memoryStatus = this.videoAnalysisProvider ? 'analyzing' : 'watching'
+      screenView.memoryStatus = this.aiProviders ? 'analyzing' : 'watching'
       this.broadcastState()
 
-      if (this.videoAnalysisProvider) {
+      if (this.aiProviders) {
         const analysisInput = {
           videoData,
           screenshotSheetPath,
@@ -622,7 +645,7 @@ export class BrowserViewManager {
   }
 
   async analyzeMemoryForScreen(screenView, memory, analysisInput) {
-    const analysis = await this.videoAnalysisProvider.analyzeVideo(analysisInput)
+    const analysis = await this.aiProviders.analyzeVideo(analysisInput)
     const updatedMemory = this.memoryStore.updateMemory(memory.id, {
       commentary: analysis.commentary,
       commentaryText: analysis.commentaryText,
@@ -639,6 +662,14 @@ export class BrowserViewManager {
     this.broadcastState()
 
     return updatedMemory
+  }
+
+  getVideoAnalysisProviderKey() {
+    try {
+      return this.aiProviders?.getVideoAnalysisProviderKey() ?? null
+    } catch {
+      return null
+    }
   }
 
   async analyzeMemoryInBackground(memory, analysisInput) {

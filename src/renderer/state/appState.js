@@ -21,13 +21,9 @@ export const INITIAL_APP_STATE = {
     model: null,
     grounding: null
   },
-  llm: {
-    selectedModelKey: 'xai/grok-4-1-fast',
-    models: [
-      { key: 'xai/grok-4-1-fast', label: 'Grok 4.1 Fast' },
-      { key: 'xai/grok-4-20', label: 'Grok 4.20' },
-      { key: 'google/gemini-3-flash', label: 'Gemini 3 Flash' }
-    ]
+  aiProviders: {
+    features: [],
+    providers: []
   },
   platforms: {
     youtube: { label: 'YouTube', screenLabel: 'Shorts', loggedIn: false, count: 0 },

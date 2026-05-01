@@ -1,22 +1,7 @@
-const DEFAULT_PROVIDER_KEY = 'wiro-grok'
 const TASK_POLL_INTERVAL_MS = 2_000
 const TASK_TIMEOUT_MS = 300_000
 
-export function createVideoAnalysisProvider({
-  providerKey = process.env.DOOMSWARM_LLM_PROVIDER,
-  wiroGrokClient,
-  wiroSpeechToTextClient
-}) {
-  const normalizedProviderKey = (providerKey || DEFAULT_PROVIDER_KEY).toLowerCase()
-
-  if (normalizedProviderKey === 'wiro' || normalizedProviderKey === 'wiro-grok') {
-    return new WiroVideoAnalysisProvider({ wiroGrokClient, wiroSpeechToTextClient })
-  }
-
-  throw new Error(`Unknown video analysis provider: ${normalizedProviderKey}`)
-}
-
-class WiroVideoAnalysisProvider {
+export class WiroVideoAnalysisProvider {
   constructor({ wiroGrokClient, wiroSpeechToTextClient = null }) {
     this.wiroGrokClient = wiroGrokClient
     this.wiroSpeechToTextClient = wiroSpeechToTextClient
@@ -26,9 +11,9 @@ class WiroVideoAnalysisProvider {
     return this.wiroGrokClient.getModel().providerKey
   }
 
-  async analyzeVideo({ videoData, screenshotSheetPath, screenshotCount, userNiche, audioCapture }) {
-    const transcription = await this.transcribeAudioCapture(audioCapture)
-    const prompt = createVideoAnalysisPrompt({ videoData, screenshotCount, userNiche, transcription })
+  async analyzeVideo({ videoData, screenshotSheetPath, screenshotCount, userNiche, audioCapture, transcription, modelKey }) {
+    const resolvedTranscription = transcription ?? (await this.transcribeAudioCapture(audioCapture))
+    const prompt = createVideoAnalysisPrompt({ videoData, screenshotCount, userNiche, transcription: resolvedTranscription })
     const runResponse = await this.wiroGrokClient.runImage({
       prompt,
       inputImages: [screenshotSheetPath],
@@ -37,7 +22,8 @@ class WiroVideoAnalysisProvider {
         topP: 0.9,
         maxOutputTokens: 4096,
         reasoning: false,
-        webSearch: false
+        webSearch: false,
+        modelKey
       }
     })
     const taskDetail = await this.resolveTaskIfNeeded(runResponse)
@@ -57,7 +43,7 @@ class WiroVideoAnalysisProvider {
       commentaryText: text,
       providerKey: this.key,
       providerResponse: {
-        transcription,
+        transcription: resolvedTranscription,
         runResponse,
         taskDetail
       }

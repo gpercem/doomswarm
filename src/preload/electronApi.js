@@ -14,21 +14,19 @@ export const electronApi = {
   listAgentMemories: (options) => ipcRenderer.invoke('list-agent-memories', options),
   getAgentMemoryThumbnail: (memoryId) => ipcRenderer.invoke('get-agent-memory-thumbnail', memoryId),
   analyzeScreenMemory: (screenId, options) => ipcRenderer.invoke('analyze-screen-memory', screenId, options),
-  setLlmModel: (modelKey) => ipcRenderer.invoke('set-llm-model', modelKey),
+  setAiFeatureProvider: (featureKey, providerKey) => ipcRenderer.invoke('set-ai-feature-provider', featureKey, providerKey),
+  setAiFeatureModel: (featureKey, modelKey) => ipcRenderer.invoke('set-ai-feature-model', featureKey, modelKey),
+  setAiProviderApiKey: (providerKey, apiKey) => ipcRenderer.invoke('set-ai-provider-api-key', providerKey, apiKey),
+  clearAiProviderApiKey: (providerKey) => ipcRenderer.invoke('clear-ai-provider-api-key', providerKey),
+  testAiFeature: (featureKey) => ipcRenderer.invoke('test-ai-feature', featureKey),
   setLikeSimilarVideosToNiche: (enabled) => ipcRenderer.invoke('set-like-similar-videos-to-niche', enabled),
   setUseSoundRecording: (enabled) => ipcRenderer.invoke('set-use-sound-recording', enabled),
   generateUserNiche: (payload) => ipcRenderer.invoke('generate-user-niche', payload),
   clearUserNiche: () => ipcRenderer.invoke('clear-user-niche'),
-  runCreationTool: (payload) => ipcRenderer.invoke('run-creation-tool', payload),
-  enqueueCreationTool: (payload) => ipcRenderer.invoke('enqueue-creation-tool', payload),
-  listCreationJobs: () => ipcRenderer.invoke('list-creation-jobs'),
-  clearCreationJobs: () => ipcRenderer.invoke('clear-creation-jobs'),
   copyText: (text) => clipboard.writeText(text),
-  runWiroText: (prompt, options) => ipcRenderer.invoke('wiro-run-text', prompt, options),
-  runWiroImage: (request) => ipcRenderer.invoke('wiro-run-image', request),
-  getWiroTaskDetail: (taskReference) => ipcRenderer.invoke('wiro-task-detail', taskReference),
-  cancelWiroTask: (taskReference) => ipcRenderer.invoke('wiro-cancel-task', taskReference),
-  killWiroTask: (taskReference) => ipcRenderer.invoke('wiro-kill-task', taskReference),
+  getAiTaskDetail: (providerKey, taskReference) => ipcRenderer.invoke('ai-task-detail', providerKey, taskReference),
+  cancelAiTask: (providerKey, taskReference) => ipcRenderer.invoke('ai-cancel-task', providerKey, taskReference),
+  killAiTask: (providerKey, taskReference) => ipcRenderer.invoke('ai-kill-task', providerKey, taskReference),
   getAiDebugImageDataUrl: (requestId, imageId) => ipcRenderer.invoke('ai-debug-image-data-url', requestId, imageId),
   onAppStateChanged: (callback) => {
     const listener = (_event, state) => callback(state)
@@ -48,13 +46,4 @@ export const electronApi = {
       ipcRenderer.removeListener('agent-scrolled', listener)
     }
   },
-  onCreationQueueChanged: (callback) => {
-    const listener = (_event, jobs) => callback(jobs)
-
-    ipcRenderer.on('creation-queue-changed', listener)
-
-    return () => {
-      ipcRenderer.removeListener('creation-queue-changed', listener)
-    }
-  }
 }

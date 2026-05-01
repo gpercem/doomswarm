@@ -1,13 +1,12 @@
 import path from 'node:path'
 import { Blob } from 'node:buffer'
 import { readFile } from 'node:fs/promises'
-import { DEFAULT_WIRO_MODEL_KEY, getWiroModel } from '../config/wiroModels.js'
+import { DEFAULT_WIRO_MODEL_KEY, getWiroModel } from './models.js'
 
 const WIRO_API_URL = 'https://api.wiro.ai/v1'
 const WIRO_TASK_DETAIL_URL = 'https://api.wiro.ai/v1/Task/Detail'
 const WIRO_TASK_CANCEL_URL = 'https://api.wiro.ai/v1/Task/Cancel'
 const WIRO_TASK_KILL_URL = 'https://api.wiro.ai/v1/Task/Kill'
-const WIRO_FACELESS_VIDEO_URL = 'https://api.wiro.ai/v1/Run/wiro/faceless-video-generator'
 const MAX_INPUT_IMAGES = 20
 
 const IMAGE_CONTENT_TYPES = new Map([
@@ -21,8 +20,9 @@ const IMAGE_CONTENT_TYPES = new Map([
 ])
 
 export class WiroGrokClient {
-  constructor({ apiKey = process.env.WIRO_API_KEY, debugStore = null, modelStore = null } = {}) {
+  constructor({ apiKey = process.env.WIRO_API_KEY, apiKeyProvider = null, debugStore = null, modelStore = null } = {}) {
     this.apiKey = apiKey
+    this.apiKeyProvider = apiKeyProvider
     this.debugStore = debugStore
     this.modelStore = modelStore
     this.taskDebugRequestIds = new Map()
@@ -34,42 +34,6 @@ export class WiroGrokClient {
 
   async runImage({ prompt, inputImages = [], options = {} }) {
     return this.run({ prompt, inputImages, options })
-  }
-
-  async runFacelessVideo(request) {
-    const normalizedRequest = normalizeFacelessVideoRequest(request)
-    const debugRequestId = this.debugStore?.beginRequest({
-      provider: 'wiro:faceless-video-generator',
-      kind: 'video',
-      prompt: normalizedRequest.prompt,
-      inputImages: [],
-      options: normalizedRequest
-    })
-
-    try {
-      const data = await this.postJson(WIRO_FACELESS_VIDEO_URL, {
-        headers: this.getJsonHeaders(),
-        body: JSON.stringify(normalizedRequest)
-      })
-      const taskReference = getTaskReference(data)
-
-      if (debugRequestId) {
-        if (taskReference) {
-          this.rememberTaskDebugRequest(taskReference, debugRequestId)
-        }
-
-        this.debugStore.completeRequest(debugRequestId, { response: data, taskReference })
-        attachDebugRequestId(data, debugRequestId)
-      }
-
-      return data
-    } catch (error) {
-      if (debugRequestId) {
-        this.debugStore.failRequest(debugRequestId, error)
-      }
-
-      throw error
-    }
   }
 
   async run({ prompt, inputImages = [], options = {} }) {
@@ -172,11 +136,13 @@ export class WiroGrokClient {
   }
 
   getApiKey() {
-    if (!this.apiKey) {
+    const apiKey = typeof this.apiKeyProvider === 'function' ? this.apiKeyProvider() : this.apiKey
+
+    if (!apiKey) {
       throw new Error('WIRO_API_KEY is not configured.')
     }
 
-    return this.apiKey
+    return apiKey
   }
 
   getSelectedModelKey() {
@@ -231,24 +197,6 @@ function normalizePrompt(prompt) {
   }
 
   return normalizedPrompt
-}
-
-function normalizeFacelessVideoRequest(request) {
-  if (!request || typeof request !== 'object' || Array.isArray(request)) {
-    throw new Error('A faceless video request object is required.')
-  }
-
-  const normalizedRequest = Object.fromEntries(
-    Object.entries(request)
-      .filter(([, value]) => value !== undefined && value !== null && value !== '')
-      .map(([key, value]) => [key, String(value)])
-  )
-
-  if (!normalizedRequest.prompt?.trim()) {
-    throw new Error('A faceless video prompt is required.')
-  }
-
-  return normalizedRequest
 }
 
 function normalizeInputImages(inputImages) {

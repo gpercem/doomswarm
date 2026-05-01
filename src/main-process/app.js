@@ -6,17 +6,13 @@ import { AgentMemoryStore } from './services/agentMemoryStore.js'
 import { AiDebugStore } from './services/aiDebugStore.js'
 import { createAppMenu } from './services/appMenu.js'
 import { BrowserViewManager } from './services/browserViewManager.js'
-import { CreationQueue } from './services/creationQueue.js'
-import { runCreationTool } from './services/creationTools.js'
-import { GeminiNicheClient } from './services/geminiNicheClient.js'
 import { registerIpcHandlers } from './services/ipc.js'
-import { LlmModelStore } from './services/llmModelStore.js'
 import { NicheStore } from './services/nicheStore.js'
 import { PlatformStateStore } from './services/platformStateStore.js'
 import { registerGlobalPlatformShortcuts } from './services/shortcuts.js'
-import { createVideoAnalysisProvider } from './services/videoAnalysisProvider.js'
-import { WiroGrokClient } from './services/wiroGrokClient.js'
-import { WiroSpeechToTextClient } from './services/wiroSpeechToTextClient.js'
+import { AiProviderRegistry } from './providers/registry.js'
+import { AiSecretStore } from './providers/secretStore.js'
+import { ProviderSettingsStore } from './providers/providerSettingsStore.js'
 import { createMainWindow } from './window/createMainWindow.js'
 
 const mainDir = path.dirname(fileURLToPath(import.meta.url))
@@ -28,33 +24,22 @@ export async function startApp() {
   const platformStateStore = new PlatformStateStore({ app, platforms: PLATFORMS })
   const memoryStore = new AgentMemoryStore({ app })
   const aiDebugStore = new AiDebugStore()
-  const llmModelStore = new LlmModelStore({ app })
+  const providerSettingsStore = new ProviderSettingsStore({ app })
+  const aiSecretStore = new AiSecretStore({ app })
   const nicheStore = new NicheStore({ app })
-  const geminiNicheClient = new GeminiNicheClient()
-  const wiroGrokClient = new WiroGrokClient({ debugStore: aiDebugStore, modelStore: llmModelStore })
-  const wiroSpeechToTextClient = new WiroSpeechToTextClient({ debugStore: aiDebugStore })
-  const videoAnalysisProvider = createVideoAnalysisProvider({ wiroGrokClient, wiroSpeechToTextClient })
+  const aiProviders = new AiProviderRegistry({
+    settingsStore: providerSettingsStore,
+    secretStore: aiSecretStore,
+    debugStore: aiDebugStore
+  })
   const browserViewManager = new BrowserViewManager({
     getMainWindow: () => mainWindow,
     platformStateStore,
     memoryStore,
-    videoAnalysisProvider,
+    aiProviders,
     aiDebugStore,
-    llmModelStore,
-    nicheStore,
-    geminiNicheClient
-  })
-  const creationQueue = new CreationQueue({
-    runJob: (payload) =>
-      runCreationTool({
-        ...payload,
-        memories: browserViewManager.listMemories({ limit: 500 }),
-        userNiche: browserViewManager.getAppState().userNiche,
-        wiroGrokClient
-      }),
-    onChange: (jobs) => {
-      mainWindow?.webContents.send('creation-queue-changed', jobs)
-    }
+    providerSettingsStore,
+    nicheStore
   })
   aiDebugStore.setOnChange(() => browserViewManager.broadcastState())
 
@@ -76,10 +61,11 @@ export async function startApp() {
   await app.whenReady()
   platformStateStore.load()
   memoryStore.load()
-  llmModelStore.load()
+  providerSettingsStore.load()
+  aiSecretStore.load()
   nicheStore.load()
   createAppMenu(browserViewManager)
-  registerIpcHandlers(ipcMain, browserViewManager, wiroGrokClient, aiDebugStore, creationQueue)
+  registerIpcHandlers(ipcMain, browserViewManager, aiProviders, aiDebugStore)
   await openMainWindow()
   registerGlobalPlatformShortcuts(globalShortcut, browserViewManager)
 

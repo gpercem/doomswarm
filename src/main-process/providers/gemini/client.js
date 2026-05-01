@@ -1,18 +1,27 @@
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash'
+import { DEFAULT_GEMINI_MODEL_KEY, normalizeGeminiModelKey } from './models.js'
+
 const GEMINI_API_URL = 'https://generativelanguage.googleapis.com/v1beta/models'
 const MAX_INPUT_LENGTH = 8_000
 
 export class GeminiNicheClient {
-  constructor({ apiKey = process.env.GEMINI_API_KEY ?? process.env.GOOGLE_GEMINI_API_KEY, model = process.env.DOOMSWARM_NICHE_GEMINI_MODEL } = {}) {
+  constructor({
+    apiKey = process.env.GEMINI_API_KEY ?? process.env.GOOGLE_GEMINI_API_KEY,
+    apiKeyProvider = null,
+    model = process.env.DOOMSWARM_NICHE_GEMINI_MODEL,
+    debugStore = null
+  } = {}) {
     this.apiKey = apiKey
-    this.model = model || DEFAULT_GEMINI_MODEL
+    this.apiKeyProvider = apiKeyProvider
+    this.model = normalizeGeminiModelKey(model || DEFAULT_GEMINI_MODEL_KEY)
+    this.debugStore = debugStore
   }
 
-  async analyze({ sourceType, value }) {
+  async analyze({ sourceType, value, modelKey }) {
     const normalizedSourceType = normalizeSourceType(sourceType)
     const normalizedValue = normalizeValue(value)
+    const normalizedModelKey = normalizeGeminiModelKey(modelKey || this.model)
     const prompt = createNichePrompt({ sourceType: normalizedSourceType, value: normalizedValue })
-    const data = await this.postGenerateContent(prompt)
+    const data = await this.postGenerateContent(prompt, normalizedModelKey)
     const text = extractGeminiText(data)
 
     if (!text) {
@@ -25,13 +34,104 @@ export class GeminiNicheClient {
       output: text,
       updatedAt: Date.now(),
       provider: 'gemini',
-      model: this.model,
+      model: normalizedModelKey,
       grounding: extractGrounding(data)
     }
   }
 
-  async postGenerateContent(prompt) {
-    const response = await fetch(`${GEMINI_API_URL}/${encodeURIComponent(this.model)}:generateContent`, {
+  async testConnection({ modelKey } = {}) {
+    const normalizedModelKey = normalizeGeminiModelKey(modelKey || this.model)
+    const data = await this.postGenerateContent('Reply with exactly OK.', normalizedModelKey, {
+      useSearch: false,
+      maxOutputTokens: 8
+    })
+    const text = extractGeminiText(data)
+
+    return {
+      ok: Boolean(text),
+      message: text ? `Gemini answered: ${text.slice(0, 80)}` : 'Gemini returned an empty response.'
+    }
+  }
+
+  async generateContent({ prompt, modelKey, parts = [], inputImages = [], kind = 'text', generationConfig = {} }) {
+    const normalizedModelKey = normalizeGeminiModelKey(modelKey || this.model)
+    const normalizedPrompt = String(prompt ?? '').trim()
+
+    if (!normalizedPrompt) {
+      throw new Error('A prompt is required.')
+    }
+
+    const debugRequestId = this.debugStore?.beginRequest({
+      provider: `gemini:${normalizedModelKey}`,
+      kind,
+      prompt: normalizedPrompt,
+      inputImages,
+      options: generationConfig
+    })
+
+    try {
+      const data = await this.postGenerateContentParts(
+        [...parts, { text: normalizedPrompt }],
+        normalizedModelKey,
+        generationConfig
+      )
+
+      if (debugRequestId) {
+        this.debugStore.completeRequest(debugRequestId, { response: data })
+      }
+
+      return data
+    } catch (error) {
+      if (debugRequestId) {
+        this.debugStore.failRequest(debugRequestId, error)
+      }
+
+      throw error
+    }
+  }
+
+  async postGenerateContent(prompt, modelKey, { useSearch = true, maxOutputTokens = 900 } = {}) {
+    const body = {
+      contents: [
+        {
+          parts: [{ text: prompt }]
+        }
+      ],
+      generationConfig: {
+        temperature: 0.2,
+        topP: 0.9,
+        maxOutputTokens
+      }
+    }
+
+    if (useSearch) {
+      body.tools = [
+        {
+          google_search: {}
+        }
+      ]
+    }
+
+    const response = await fetch(`${GEMINI_API_URL}/${encodeURIComponent(modelKey)}:generateContent`, {
+      method: 'POST',
+      headers: {
+        'x-goog-api-key': this.getApiKey(),
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(body)
+    })
+    const responseText = await response.text()
+    const data = responseText ? parseJsonResponse(responseText) : null
+
+    if (!response.ok) {
+      throw new Error(`Gemini request failed (${response.status}): ${getGeminiErrorMessage(data, response.statusText)}`)
+    }
+
+    return data
+  }
+
+  async postGenerateContentParts(parts, modelKey, generationConfig = {}) {
+    const response = await fetch(`${GEMINI_API_URL}/${encodeURIComponent(modelKey)}:generateContent`, {
       method: 'POST',
       headers: {
         'x-goog-api-key': this.getApiKey(),
@@ -40,18 +140,14 @@ export class GeminiNicheClient {
       body: JSON.stringify({
         contents: [
           {
-            parts: [{ text: prompt }]
-          }
-        ],
-        tools: [
-          {
-            google_search: {}
+            parts
           }
         ],
         generationConfig: {
           temperature: 0.2,
           topP: 0.9,
-          maxOutputTokens: 900
+          maxOutputTokens: 4096,
+          ...generationConfig
         }
       })
     })
@@ -66,11 +162,13 @@ export class GeminiNicheClient {
   }
 
   getApiKey() {
-    if (!this.apiKey) {
+    const apiKey = typeof this.apiKeyProvider === 'function' ? this.apiKeyProvider() : this.apiKey
+
+    if (!apiKey) {
       throw new Error('GEMINI_API_KEY is not configured.')
     }
 
-    return this.apiKey
+    return apiKey
   }
 }
 

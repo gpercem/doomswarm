@@ -25,7 +25,7 @@ export default function App() {
           <Library
             memories={appState.memories}
             userNiche={appState.userNiche}
-            llm={appState.llm}
+            aiProviders={appState.aiProviders}
             automation={appState.automation}
             busyAction={busyAction}
             runAction={runAction}
